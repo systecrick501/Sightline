@@ -1,0 +1,14 @@
+{
+  "name": "sightline",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Local multi-tenant dashboard for read-only customer device and license counts.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/server.js",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-concurrency=1"
+  }
+}

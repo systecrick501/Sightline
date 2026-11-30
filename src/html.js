@@ -1,0 +1,353 @@
+import { MAPPING_SOURCES, SOURCE_LABELS } from "./constants.js";
+import { CREDENTIAL_FIELDS } from "./sources/fields.js";
+import { HALO_FIELDS } from "./halo/fields.js";
+
+const NOTICES = {
+  saved: "Saved.",
+  "sync-complete": "Sync finished. Review the last success and last error for each source.",
+  "user-created": "User created.",
+  "user-deleted": "User deleted.",
+  "tenant-created": "Customer added.",
+  "tenant-deleted": "Customer removed.",
+  "halo-sent": "Halo importer sent the update.",
+};
+
+export function noticeText(code) {
+  return NOTICES[code] || "";
+}
+
+export function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  }[char]));
+}
+
+function formatTime(iso, timeZone) {
+  if (!iso) return "Never";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "Never";
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(date);
+}
+
+function layout({ title, user, body, notice, error }) {
+  const nav = user
+    ? `<nav>
+        <a href="/">Dashboard</a>
+        ${user.role === "admin" ? `<a href="/admin/users">Users</a><a href="/admin/credentials">Credentials</a><a href="/admin/mappings">Tenants</a><a href="/admin/halo">Halo importer</a><a href="/admin/sync">Sync</a>` : ""}
+        <span class="who">${escapeHtml(user.username)} <span class="role">${user.role === "admin" ? "Admin" : "View only"}</span></span>
+        <form class="inline" method="post" action="/logout">
+          <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
+          <button class="linkish" type="submit">Sign out</button>
+        </form>
+      </nav>`
+    : "";
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${escapeHtml(title)} · Sightline</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><a href="/">Sightline</a></div>
+    ${nav}
+  </header>
+  <main>
+    ${error ? `<p class="banner" role="alert">${escapeHtml(error)}</p>` : ""}
+    ${notice ? `<p class="notice">${escapeHtml(notice)}</p>` : ""}
+    ${body}
+  </main>
+</body>
+</html>`;
+}
+
+export function setupPage({ error } = {}) {
+  return layout({
+    title: "First-run setup",
+    error,
+    body: `<h1>Create the first admin</h1>
+      <p class="lede">Sightline does not ship with a password. Choose the admin username and password for this computer. After this account exists, setup is closed.</p>
+      <form method="post" action="/setup" class="panel">
+        <label for="username">Username</label>
+        <input id="username" name="username" autocomplete="username" required>
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="new-password" minlength="12" required>
+        <div class="actions"><button type="submit">Create admin</button></div>
+      </form>`,
+  });
+}
+
+export function loginPage({ error } = {}) {
+  return layout({
+    title: "Sign in",
+    error,
+    body: `<h1>Sign in</h1>
+      <form method="post" action="/login" class="panel">
+        <label for="username">Username</label>
+        <input id="username" name="username" autocomplete="username" required>
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <div class="actions"><button type="submit">Sign in</button></div>
+      </form>`,
+  });
+}
+
+export function forbiddenPage(user) {
+  return layout({
+    title: "Not allowed",
+    user,
+    error: "View-only users cannot change settings.",
+    body: `<h1>Dashboard only</h1><p><a href="/">Back to the dashboard</a></p>`,
+  });
+}
+
+function sourceCards(sources, timeZone) {
+  return `<section class="cards">${sources.map((source) => `<article class="card${source.failing ? " error" : ""}">
+      <h2>${escapeHtml(source.label)}</h2>
+      <p>Last success<br><time datetime="${escapeHtml(source.lastSuccessAt)}">${escapeHtml(formatTime(source.lastSuccessAt, timeZone))}</time></p>
+      <p>Last error<br><time datetime="${escapeHtml(source.lastErrorAt)}">${escapeHtml(formatTime(source.lastErrorAt, timeZone))}</time></p>
+      ${source.failing ? `<p role="alert">${escapeHtml(source.lastError)}</p>` : `<p class="muted">${source.lastError ? `Previous error: ${escapeHtml(source.lastError)}` : "No error recorded."}</p>`}
+    </article>`).join("")}</section>`;
+}
+
+function serviceCell(cell) {
+  const metric = cell.licenseCount != null
+    ? `${cell.licenseCount} seats`
+    : cell.deviceCount != null
+      ? `${cell.deviceCount} devices`
+      : "";
+  return `<td><span class="pill ${escapeHtml(cell.state)}">${escapeHtml(cell.label)}</span>${metric && cell.state !== "unmapped" && cell.state !== "empty" ? `<span class="count">${escapeHtml(metric)}</span>` : ""}${cell.detail ? `<span class="count">${escapeHtml(cell.detail)}</span>` : ""}</td>`;
+}
+
+export function dashboardPage({ user, dashboard, timeZone, notice }) {
+  const errors = dashboard.failingSources.map((source) => `${source.label}: ${source.lastError}`).join(" ");
+  const table = dashboard.empty
+    ? `<div class="panel empty-state"><h2>No customers yet</h2><p>An admin can add a tenant and map it to Microsoft 365, NinjaOne, Huntress, Avanan, SonicWall, and HaloPSA.</p></div>`
+    : `<div class="panel scroll"><table>
+        <thead><tr><th>Customer</th>${dashboard.sources.map((source) => `<th>${escapeHtml(source.label)}</th>`).join("")}<th>Devices</th><th>Licenses</th><th>Last sync</th></tr></thead>
+        <tbody>
+          ${dashboard.rows.map((row) => `<tr>
+            <th scope="row">${escapeHtml(row.name)}</th>
+            ${dashboard.sources.map((source) => serviceCell(row.services[source.source])).join("")}
+            <td>${row.deviceCount}</td>
+            <td>${row.licenseCount}${licenseDetails(row)}</td>
+            <td><time datetime="${escapeHtml(row.lastSyncAt)}">${escapeHtml(formatTime(row.lastSyncAt, timeZone))}</time></td>
+          </tr>`).join("")}
+        </tbody>
+      </table></div>`;
+  const unmapped = dashboard.unmapped.length
+    ? `<p class="muted">${dashboard.unmapped.length} source record${dashboard.unmapped.length === 1 ? "" : "s"} are not mapped to a customer.</p>`
+    : "";
+  const sync = user.role === "admin"
+    ? `<form method="post" action="/api/sync"><input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}"><button type="submit">Sync now</button></form>`
+    : "";
+  return layout({
+    title: "Dashboard",
+    user,
+    notice,
+    error: errors,
+    body: `<h1>Customers</h1>
+      <p class="lede">One row per customer. Service pills show whether that source is on, off, unmapped, or in error.</p>
+      ${sync}
+      ${sourceCards(dashboard.sources, timeZone)}
+      ${unmapped}
+      ${table}`,
+  });
+}
+
+function licenseDetails(row) {
+  if (!row.licenseLines?.length) return "";
+  const items = row.licenseLines.map((line) => {
+    const extra = line.enabled != null ? ` (${line.count} consumed / ${line.enabled} enabled)` : ` (${line.count})`;
+    return `<li>${escapeHtml(line.label)}: ${escapeHtml(line.name)}${escapeHtml(extra)}</li>`;
+  }).join("");
+  return `<details><summary>License names</summary><ul>${items}</ul></details>`;
+}
+
+export function usersPage({ user, users, error, notice }) {
+  const rows = users.map((account) => `<tr>
+    <td>${escapeHtml(account.username)}</td>
+    <td>${account.role === "admin" ? "Admin" : "View only"}</td>
+    <td>${account.id === user.user_id ? "Signed in" : `<form method="post" action="/admin/users/${account.id}/delete"><input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}"><button class="secondary" type="submit">Delete</button></form>`}</td>
+  </tr>`).join("");
+  return layout({
+    title: "Users",
+    user,
+    error,
+    notice,
+    body: `<h1>Users</h1>
+      <p class="lede">Admins manage users, credentials, tenant mappings, and the Halo importer. View-only users can open the dashboard and nothing else.</p>
+      <form method="post" action="/admin/users" class="panel">
+        <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
+        <div class="grid">
+          <div><label for="username">Username</label><input id="username" name="username" required></div>
+          <div><label for="password">Password</label><input id="password" name="password" type="password" minlength="12" required></div>
+          <div><label for="role">Role</label><select id="role" name="role"><option value="viewer">View only</option><option value="admin">Admin</option></select></div>
+        </div>
+        <div class="actions"><button type="submit">Create user</button></div>
+      </form>
+      <div class="panel scroll"><table><thead><tr><th>Username</th><th>Role</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`,
+  });
+}
+
+export function credentialsPage({ user, presence, values, error, notice }) {
+  const blocks = Object.entries(CREDENTIAL_FIELDS).map(([source, fields]) => {
+    const inputs = fields.map((field) => {
+      const saved = presence?.[source]?.[field.name];
+      const shown = field.secret ? "" : (values?.[source]?.[field.name] ?? "");
+      return `<label for="${source}-${field.name}">${escapeHtml(field.label)}${field.required ? "" : ""}${saved && field.secret ? " (saved)" : ""}</label>
+        <input id="${source}-${field.name}" name="${source}__${field.name}" type="${field.secret ? "password" : "text"}" value="${escapeHtml(shown)}" autocomplete="off" ${field.secret ? 'placeholder="Leave blank to keep the saved value"' : ""}>
+        ${field.secret && saved ? `<label class="check"><input type="checkbox" name="${source}__clear_${field.name}" value="1"> Clear saved secret</label>` : ""}`;
+    }).join("");
+    return `<fieldset><legend>${escapeHtml(SOURCE_LABELS[source])}</legend>${inputs}</fieldset>`;
+  }).join("");
+  return layout({
+    title: "Credentials",
+    user,
+    error,
+    notice,
+    body: `<h1>Source credentials</h1>
+      <p class="lede">Secrets stay in <code>config/credentials.json</code> on this computer and are not written into the database or the dashboard HTML. Halo credentials are stored in a separate file.</p>
+      <form method="post" action="/admin/credentials" class="panel">
+        <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
+        ${blocks}
+        <div class="actions"><button type="submit">Save credentials</button></div>
+      </form>`,
+  });
+}
+
+export function mappingsPage({ user, tenants, mappings, unmapped, error, notice }) {
+  const cards = tenants.map((tenant) => {
+    const fields = MAPPING_SOURCES.map((source) => {
+      const mapping = mappings.find((item) => item.tenant_id === tenant.id && item.source === source);
+      const halo = source === "halo"
+        ? `<label>Halo agreement id<input name="halo__halo_contract_id" value="${escapeHtml(mapping?.halo_contract_id || "")}"></label>
+           <label>Halo configuration id<input name="halo__halo_asset_id" value="${escapeHtml(mapping?.halo_asset_id || "")}"></label>`
+        : "";
+      return `<fieldset><legend>${escapeHtml(SOURCE_LABELS[source])}</legend>
+        <label>External id<input name="${source}__external_id" value="${escapeHtml(mapping?.external_id || "")}"></label>
+        <label>External name<input name="${source}__external_name" value="${escapeHtml(mapping?.external_name || "")}"></label>
+        ${halo}
+      </fieldset>`;
+    }).join("");
+    return `<section class="panel">
+      <h2>${escapeHtml(tenant.display_name)}</h2>
+      <form method="post" action="/admin/mappings">
+        <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
+        <input type="hidden" name="tenant_id" value="${tenant.id}">
+        <div class="grid">${fields}</div>
+        <div class="actions"><button type="submit">Save mappings</button></div>
+      </form>
+      <form method="post" action="/admin/tenants/${tenant.id}/delete">
+        <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
+        <button class="secondary" type="submit">Delete customer</button>
+      </form>
+    </section>`;
+  }).join("");
+  const leftovers = unmapped.length
+    ? `<div class="panel"><h2>Not mapped</h2><ul>${unmapped.map((item) => `<li>${escapeHtml(SOURCE_LABELS[item.source] || item.source)}: ${escapeHtml(item.external_name || item.external_id)} (${escapeHtml(item.external_id)})</li>`).join("")}</ul></div>`
+    : "";
+  const empty = tenants.length ? "" : `<div class="panel empty-state"><h2>No customers yet</h2><p>Add the first customer, then map each source name or id.</p></div>`;
+  return layout({
+    title: "Tenants",
+    user,
+    error,
+    notice,
+    body: `<h1>Tenant mapping</h1>
+      <p class="lede">One customer is one tenant. Link the name or id used by each system. Microsoft 365 needs the Entra tenant id in External id.</p>
+      <form method="post" action="/admin/tenants" class="panel">
+        <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
+        <label for="display_name">Customer name</label>
+        <input id="display_name" name="display_name" required>
+        <div class="actions"><button type="submit">Add customer</button></div>
+      </form>
+      ${empty}
+      ${cards}
+      ${leftovers}`,
+  });
+}
+
+export function haloPage({ user, config, presence, enabled, payload, error, notice }) {
+  const fields = HALO_FIELDS.map((field) => {
+    const saved = presence?.[field.name];
+    const shown = field.secret ? "" : (config?.[field.name] ?? "");
+    return `<label for="halo-${field.name}">${escapeHtml(field.label)}${saved && field.secret ? " (saved)" : ""}</label>
+      <input id="halo-${field.name}" name="${field.name}" type="${field.secret ? "password" : "text"}" value="${escapeHtml(shown)}" autocomplete="off" ${field.secret ? 'placeholder="Leave blank to keep the saved value"' : ""}>
+      ${field.secret && saved ? `<label class="check"><input type="checkbox" name="clear_${field.name}" value="1"> Clear saved secret</label>` : ""}`;
+  }).join("");
+  const preview = payload
+    ? `<h2>Dry run</h2><p>Nothing was sent.</p><pre class="payload">${escapeHtml(JSON.stringify(payload, null, 2))}</pre>`
+    : "";
+  return layout({
+    title: "Halo importer",
+    user,
+    error,
+    notice,
+    body: `<h1>Halo importer</h1>
+      <p class="lede">This is the only write path. It stays off until an admin enables it. A dry run shows the payload and does not call Halo.</p>
+      <p><strong>${enabled ? "Importer is on" : "Importer is off"}</strong></p>
+      <form method="post" action="/admin/halo" class="panel">
+        <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
+        <input type="hidden" name="enabled" value="0">
+        <label class="check"><input type="checkbox" name="enabled" value="1" ${enabled ? "checked" : ""}> Enable Halo importer</label>
+        ${fields}
+        <div class="actions"><button type="submit">Save Halo settings</button></div>
+      </form>
+      <div class="actions">
+        <form method="post" action="/api/halo/dry-run"><input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}"><button class="secondary" type="submit">Dry run</button></form>
+        <form method="post" action="/api/halo/push"><input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}"><button type="submit">Push to Halo</button></form>
+      </div>
+      ${preview}`,
+  });
+}
+
+export function syncPage({ user, dashboard, hour, minute, timeZone, error, notice }) {
+  const rows = dashboard.sources.map((source) => `<tr>
+    <th scope="row">${escapeHtml(source.label)}</th>
+    <td><time datetime="${escapeHtml(source.lastSuccessAt)}">${escapeHtml(formatTime(source.lastSuccessAt, timeZone))}</time></td>
+    <td><time datetime="${escapeHtml(source.lastErrorAt)}">${escapeHtml(formatTime(source.lastErrorAt, timeZone))}</time></td>
+    <td>${escapeHtml(source.lastError || "")}</td>
+    <td>${escapeHtml(source.lastTrigger || "")}</td>
+  </tr>`).join("");
+  return layout({
+    title: "Sync",
+    user,
+    error,
+    notice,
+    body: `<h1>Sync</h1>
+      <p class="lede">The app checks once a minute and runs one sync each local day after the time below. Sync now runs immediately and does not cancel the next scheduled run.</p>
+      <form method="post" action="/admin/sync" class="panel">
+        <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
+        <div class="grid">
+          <div><label for="daily_hour">Hour (0-23)</label><input id="daily_hour" name="daily_hour" inputmode="numeric" value="${escapeHtml(hour)}"></div>
+          <div><label for="daily_minute">Minute (0-59)</label><input id="daily_minute" name="daily_minute" inputmode="numeric" value="${escapeHtml(minute)}"></div>
+        </div>
+        <div class="actions"><button type="submit">Save schedule</button></div>
+      </form>
+      <form method="post" action="/api/sync"><input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}"><button type="submit">Sync now</button></form>
+      <div class="panel scroll"><table>
+        <thead><tr><th>Source</th><th>Last success</th><th>Last error</th><th>Error</th><th>Last trigger</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>`,
+  });
+}
+
+export function messagePage({ title, user, message, statusText }) {
+  return layout({
+    title,
+    user,
+    error: statusText === "error" ? message : "",
+    notice: statusText === "ok" ? message : "",
+    body: `<h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p>`,
+  });
+}

@@ -1,0 +1,82 @@
+import { assertHostname, originOf } from "../hosts.js";
+import { acquireClientCredentialsToken } from "./oauth.js";
+import { readOnlyGet } from "./read-only-http.js";
+
+const NINJA_SCOPE = "monitoring";
+const NINJA_SUFFIXES = ["ninjarmm.com", "ninjaone.com"];
+
+function pick(credentials) {
+  return {
+    baseUrl: String(credentials?.baseUrl ?? "").trim(),
+    clientId: String(credentials?.clientId ?? ""),
+    clientSecret: String(credentials?.clientSecret ?? ""),
+  };
+}
+
+export class NinjaOneClient {
+  constructor({ credentials, fetchImpl } = {}) {
+    this.credentials = pick(credentials);
+    this.fetchImpl = fetchImpl;
+  }
+
+  async collect() {
+    const { baseUrl, clientId, clientSecret } = this.credentials;
+    if (!baseUrl || !clientId || !clientSecret) {
+      throw new Error("Credentials are not configured");
+    }
+    const origin = originOf(baseUrl);
+    const host = new URL(origin).hostname;
+    assertHostname(host, NINJA_SUFFIXES, "NinjaOne");
+    const token = await acquireClientCredentialsToken({
+      tokenUrl: `${origin}/ws/oauth/token`,
+      clientId,
+      clientSecret,
+      scope: NINJA_SCOPE,
+      fetchImpl: this.fetchImpl,
+      allowedHost: host,
+    });
+    const headers = { authorization: `Bearer ${token}`, accept: "application/json" };
+    const organizations = await readPages(`${origin}/v2/organizations`, headers, this.fetchImpl);
+    const devices = await readPages(`${origin}/v2/devices`, headers, this.fetchImpl);
+    const counts = new Map();
+    for (const device of devices) {
+      const orgId = device.organizationId ?? device.organization_id;
+      if (orgId == null) continue;
+      const key = String(orgId);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    const customers = organizations.map((org) => {
+      const externalId = String(org.id ?? "");
+      const deviceCount = counts.get(externalId) ?? 0;
+      return {
+        externalId,
+        externalName: String(org.name ?? ""),
+        enabled: true,
+        deviceCount,
+        licenseCount: null,
+        licenses: [],
+        error: null,
+      };
+    });
+    return { customers };
+  }
+}
+
+async function readPages(firstUrl, headers, fetchImpl) {
+  const items = [];
+  let after = null;
+  for (let page = 0; page < 100; page += 1) {
+    const url = new URL(firstUrl);
+    url.searchParams.set("pageSize", "200");
+    if (after != null) url.searchParams.set("after", String(after));
+    const payload = await readOnlyGet(url, { headers, fetchImpl });
+    const batch = Array.isArray(payload) ? payload : payload?.results || payload?.items || [];
+    items.push(...batch);
+    if (batch.length < 200) break;
+    const last = batch[batch.length - 1];
+    const next = last?.id;
+    if (next == null || String(next) === String(after)) break;
+    after = next;
+  }
+  return items;
+}
