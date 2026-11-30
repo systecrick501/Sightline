@@ -1,0 +1,10 @@
+node_modules/
+data/
+run/
+config/credentials.json
+config/halo.json
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+.DS_Store
+npm-debug.log*

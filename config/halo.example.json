@@ -1,0 +1,10 @@
+{
+  "authUrl": "",
+  "resourceUrl": "",
+  "clientId": "",
+  "clientSecret": "",
+  "tenant": "",
+  "scope": "",
+  "deviceCountField": "",
+  "licenseCountField": ""
+}
