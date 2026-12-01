@@ -1,0 +1,14 @@
+.git
+.gitignore
+data
+run
+node_modules
+test
+config/credentials.json
+config/halo.json
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.md
+npm-debug.log*
+.DS_Store

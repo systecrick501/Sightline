@@ -10,12 +10,72 @@ http://127.0.0.1:3847
 
 ## Requirements
 
-- [Node.js](https://nodejs.org/) 22 or newer. Do not use Bun.
+- [Docker Desktop for Windows](https://docs.docker.com/desktop/setup/install/windows-install/) to run the container below. The image uses Node.js 22. Do not use Bun.
+- [Node.js](https://nodejs.org/) 22 or newer, only if you start Sightline without Docker. Do not use Bun.
 - A git checkout if you want the updater below.
 
 There are no npm dependencies. The database is Node's built-in SQLite, stored at `data/sightline.sqlite`.
 
-## Setup
+## Run with Docker
+
+Use this on Windows when the command window should not have to stay open. Docker Desktop keeps the container running after you close the terminal. The container sets `SIGHTLINE_HOST=0.0.0.0` and publishes port **3847**. It does not use port 8080.
+
+Install Docker Desktop, start it, and leave it running. Turn on **Start Docker Desktop when you sign in** if Sightline should come back after a reboot. Quitting Docker Desktop stops the container until Docker Desktop is running again.
+
+From the clone, in PowerShell or Command Prompt:
+
+```bat
+git clone https://github.com/systecrick501/Sightline.git
+cd Sightline
+docker compose up -d
+```
+
+You can close that window. On this PC open:
+
+```text
+http://127.0.0.1:3847
+```
+
+From another computer on the same network, open `http://<host-ip>:3847`. If that connection fails, allow inbound TCP port 3847 in Windows Firewall.
+
+`restart: unless-stopped` starts the container again if it exits, including after a reboot while Docker Desktop is running. `docker compose stop` leaves it stopped.
+
+### Logs, stop, and update
+
+Follow the logs:
+
+```bat
+docker compose logs -f
+```
+
+Stop Sightline:
+
+```bat
+docker compose stop
+```
+
+Start it again after a stop:
+
+```bat
+docker compose start
+```
+
+With Docker, the update path is a pull and a rebuild. Do not restart a `node` process in a CMD window. The git updater scripts further down stay available for a checkout that runs Node directly. They are not the Docker update path.
+
+```bat
+git pull
+docker compose up -d --build
+```
+
+`docker compose up -d --build` replaces the container. Customers, users, and API keys stay on the host, because these paths are bind-mounted and are not copied into the image:
+
+- `data/sightline.sqlite` (SQLite also writes `data/sightline.sqlite-wal` and `data/sightline.sqlite-shm` beside it)
+- `config/credentials.json`
+- `config/halo.json`
+
+Do not delete `data` or those two credential files when you update. Deleting them removes customers, users, or API keys. Recreating the container keeps those files on the host.
+
+## Setup without Docker
 
 ```bash
 git clone https://github.com/systecrick501/Sightline.git
@@ -29,7 +89,7 @@ Or, with the experimental SQLite warning hidden:
 npm start
 ```
 
-Open `http://127.0.0.1:3847`.
+Open `http://127.0.0.1:3847`. A direct Node start binds `127.0.0.1` unless you set `SIGHTLINE_HOST`.
 
 ### First-run admin
 
@@ -40,7 +100,7 @@ Optional environment variables:
 | Variable | Default |
 | --- | --- |
 | `SIGHTLINE_PORT` | `3847` (port 8080 is refused) |
-| `SIGHTLINE_HOST` | `127.0.0.1` |
+| `SIGHTLINE_HOST` | `127.0.0.1` (Docker Compose sets `0.0.0.0`) |
 | `SIGHTLINE_DATA` | `data/sightline.sqlite` |
 | `SIGHTLINE_CONFIG_DIR` | `config` |
 
@@ -179,9 +239,11 @@ Omitted Halo fields are left unchanged because each body includes the existing i
 
 ## Updater
 
-The updater is a scheduled job on the Sightline computer. It is separate from the daily vendor sync. It git-pulls this repo and restarts the app. If `git status --porcelain` is non-empty, the scripts print `Working tree is dirty; not pulling.` and exit without pulling or restarting.
+The updater is a scheduled job on the Sightline computer. It is separate from the daily vendor sync. It git-pulls this repo and restarts the Node process. If `git status --porcelain` is non-empty, the scripts print `Working tree is dirty; not pulling.` and exit without pulling or restarting.
 
 Run Sightline from a git clone. The app writes `run/sightline.pid` so the shell updater can restart that process.
+
+If you run Sightline in Docker, do not schedule these scripts. They restart `node` in a CMD or shell window. Update the container with `git pull`, then `docker compose up -d --build`.
 
 ### Linux and macOS cron
 
