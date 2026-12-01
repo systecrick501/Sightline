@@ -1,0 +1,12 @@
+services:
+  sightline:
+    build: .
+    ports:
+      - "3847:3847"
+    environment:
+      SIGHTLINE_HOST: 0.0.0.0
+      SIGHTLINE_PORT: "3847"
+    volumes:
+      - ./data:/app/data
+      - ./config:/app/config
+    restart: unless-stopped
