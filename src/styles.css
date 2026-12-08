@@ -113,6 +113,7 @@ th { font-size: 0.78rem; letter-spacing: 0.04em; text-transform: uppercase; colo
 .pill.off { background: var(--off-bg); color: var(--off); }
 .pill.error { background: var(--error-bg); color: var(--error); }
 .pill.stale { background: var(--stale-bg); color: var(--stale); }
+.pill.mapped { background: #e7eef8; color: var(--navy); }
 .pill.unmapped, .pill.empty { background: var(--off-bg); color: var(--empty); }
 .count { display: block; color: var(--muted); font-size: 0.82rem; margin-top: 4px; }
 .empty-state { padding: 28px; text-align: center; }

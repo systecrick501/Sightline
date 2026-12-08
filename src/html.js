@@ -166,7 +166,7 @@ export function dashboardPage({ user, dashboard, timeZone, notice }) {
     notice,
     error: errors,
     body: `<h1>Customers</h1>
-      <p class="lede">One row per customer. Service pills show whether that source is on, off, unmapped, or in error.</p>
+      <p class="lede">One row per customer. Service pills show whether that source is mapped, on, off, or in error.</p>
       ${sync}
       ${sourceCards(dashboard.sources, timeZone)}
       ${unmapped}
@@ -215,8 +215,9 @@ export function credentialsPage({ user, presence, values, error, notice, editing
     const inputs = fields.map((field) => {
       const saved = presence?.[source]?.[field.name];
       const shown = field.secret ? "" : (values?.[source]?.[field.name] ?? "");
+      const mustFill = field.required && !(field.secret && saved);
       return `<label for="${source}-${field.name}">${escapeHtml(field.label)}${saved && field.secret ? " (saved)" : ""}</label>
-        <input id="${source}-${field.name}" name="${source}__${field.name}" type="${field.secret ? "password" : "text"}" value="${escapeHtml(shown)}" autocomplete="off" ${field.secret ? 'placeholder="Leave blank to keep the saved value"' : ""}>
+        <input id="${source}-${field.name}" name="${source}__${field.name}" type="${field.secret ? "password" : "text"}" value="${escapeHtml(shown)}" autocomplete="off" ${field.secret ? 'placeholder="Leave blank to keep the saved value"' : ""} ${mustFill ? "required" : ""}>
         ${field.secret && saved ? `<label class="check"><input type="checkbox" name="${source}__clear_${field.name}" value="1"> Clear saved secret</label>` : ""}`;
     }).join("");
     const open = editing === source ? " editing" : "";
@@ -236,7 +237,7 @@ export function credentialsPage({ user, presence, values, error, notice, editing
     error,
     notice,
     body: `<h1>Source credentials</h1>
-      <p class="lede">Secrets stay in <code>config/credentials.json</code> on this computer and are not written into the database or the dashboard HTML. Save or edit one source at a time. A blank optional URL keeps that vendor's default. Halo credentials are stored in a separate file.</p>
+      <p class="lede">Secrets stay in <code>config/credentials.json</code> on this computer and are not written into the database or the dashboard HTML. Save or edit writes that same file, which sync reads. A blank optional URL keeps that vendor's default. Required fields must be filled or the save names what is missing. Halo credentials are stored in a separate file.</p>
       ${blocks}`,
   });
 }
@@ -245,14 +246,19 @@ export function mappingsPage({ user, tenants, mappings, unmapped, error, notice 
   const cards = tenants.map((tenant) => {
     const fields = MAPPING_SOURCES.map((source) => {
       const mapping = mappings.find((item) => item.tenant_id === tenant.id && item.source === source);
+      const linked = mapping && (String(mapping.external_id || "").trim() || String(mapping.external_name || "").trim());
       const halo = source === "halo"
         ? `<label>Halo agreement id<input name="halo__halo_contract_id" value="${escapeHtml(mapping?.halo_contract_id || "")}"></label>
            <label>Halo configuration id<input name="halo__halo_asset_id" value="${escapeHtml(mapping?.halo_asset_id || "")}"></label>`
+        : "";
+      const clear = linked
+        ? `<label class="check"><input type="checkbox" name="${source}__clear" value="1"> Clear saved mapping</label>`
         : "";
       return `<fieldset><legend>${escapeHtml(SOURCE_LABELS[source])}</legend>
         <label>External id<input name="${source}__external_id" value="${escapeHtml(mapping?.external_id || "")}"></label>
         <label>External name<input name="${source}__external_name" value="${escapeHtml(mapping?.external_name || "")}"></label>
         ${halo}
+        ${clear}
       </fieldset>`;
     }).join("");
     return `<section class="panel">
@@ -279,7 +285,7 @@ export function mappingsPage({ user, tenants, mappings, unmapped, error, notice 
     error,
     notice,
     body: `<h1>Tenant mapping</h1>
-      <p class="lede">One customer is one tenant. Link the name or id used by each system. Microsoft 365 needs the Entra tenant id in External id.</p>
+      <p class="lede">One customer is one tenant. Link the name or id used by each system. Microsoft 365 needs the Entra tenant id in External id. A blank field does not erase a saved id or name, and a failed sync does not either.</p>
       <form method="post" action="/admin/tenants" class="panel">
         <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
         <label for="display_name">Customer name</label>

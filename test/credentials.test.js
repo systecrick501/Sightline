@@ -134,8 +134,10 @@ test("one source saves with blank URLs, edits later, and rejects a bad URL", asy
         huntress__baseUrl: "not a url",
       },
     });
-    assert.equal(editedOnly.status, 303, editedOnly.text);
-    assert.equal(editedOnly.headers.get("location"), "/admin/credentials?edit=ninjaone");
+    assert.equal(editedOnly.status, 400, editedOnly.text);
+    assert.match(editedOnly.text, /NinjaOne: Invalid URL: not a url/);
+    assert.match(editedOnly.text, /id="credentials-ninjaone"/);
+    assert.equal((editedOnly.text.match(/<form method="post" action="\/admin\/credentials"/g) || []).length, 5);
     assert.deepEqual(loadSourceCredentials(app.configDir), afterEdit);
 
     const rejected = await request(app, "POST", "/admin/credentials", {
