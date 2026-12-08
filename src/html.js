@@ -205,11 +205,17 @@ export function credentialsPage({ user, presence, values, error, notice }) {
     const inputs = fields.map((field) => {
       const saved = presence?.[source]?.[field.name];
       const shown = field.secret ? "" : (values?.[source]?.[field.name] ?? "");
-      return `<label for="${source}-${field.name}">${escapeHtml(field.label)}${field.required ? "" : ""}${saved && field.secret ? " (saved)" : ""}</label>
+      return `<label for="${source}-${field.name}">${escapeHtml(field.label)}${saved && field.secret ? " (saved)" : ""}</label>
         <input id="${source}-${field.name}" name="${source}__${field.name}" type="${field.secret ? "password" : "text"}" value="${escapeHtml(shown)}" autocomplete="off" ${field.secret ? 'placeholder="Leave blank to keep the saved value"' : ""}>
         ${field.secret && saved ? `<label class="check"><input type="checkbox" name="${source}__clear_${field.name}" value="1"> Clear saved secret</label>` : ""}`;
     }).join("");
-    return `<fieldset><legend>${escapeHtml(SOURCE_LABELS[source])}</legend>${inputs}</fieldset>`;
+    const label = SOURCE_LABELS[source];
+    return `<form method="post" action="/admin/credentials" class="panel">
+      <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
+      <input type="hidden" name="source" value="${escapeHtml(source)}">
+      <fieldset><legend>${escapeHtml(label)}</legend>${inputs}</fieldset>
+      <div class="actions"><button type="submit">Save ${escapeHtml(label)}</button></div>
+    </form>`;
   }).join("");
   return layout({
     title: "Credentials",
@@ -217,12 +223,8 @@ export function credentialsPage({ user, presence, values, error, notice }) {
     error,
     notice,
     body: `<h1>Source credentials</h1>
-      <p class="lede">Secrets stay in <code>config/credentials.json</code> on this computer and are not written into the database or the dashboard HTML. Halo credentials are stored in a separate file.</p>
-      <form method="post" action="/admin/credentials" class="panel">
-        <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
-        ${blocks}
-        <div class="actions"><button type="submit">Save credentials</button></div>
-      </form>`,
+      <p class="lede">Secrets stay in <code>config/credentials.json</code> on this computer and are not written into the database or the dashboard HTML. Each source saves on its own. A blank optional URL keeps that vendor's default. Halo credentials are stored in a separate file.</p>
+      ${blocks}`,
   });
 }
 

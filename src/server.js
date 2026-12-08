@@ -142,19 +142,36 @@ function groupSourceFields(body) {
   return incoming;
 }
 
+function filled(value) {
+  return String(value ?? "").trim();
+}
+
+function assertSavedHost(value, suffixes, label) {
+  const text = filled(value);
+  if (!text) return;
+  assertHostname(hostnameOf(text), suffixes, label);
+}
+
+function assertSavedUrl(value) {
+  const text = filled(value);
+  if (!text) return;
+  try {
+    assertHttpsUrl(text);
+  } catch (error) {
+    if (error instanceof TypeError) throw new Error(`Invalid URL: ${text}`);
+    throw error;
+  }
+}
+
 function validateSourceUrls(incoming) {
   const microsoft = incoming.microsoft365 || {};
-  if (microsoft.loginHost) {
-    assertHostname(hostnameOf(microsoft.loginHost), ["microsoftonline.com", "microsoftonline.us"], "Microsoft login");
-  }
-  if (microsoft.graphHost) {
-    assertHostname(hostnameOf(microsoft.graphHost), ["microsoft.com", "microsoft.us"], "Microsoft Graph");
-  }
-  if (incoming.ninjaone?.baseUrl) assertHttpsUrl(incoming.ninjaone.baseUrl);
-  if (incoming.huntress?.baseUrl) assertHttpsUrl(incoming.huntress.baseUrl);
-  if (incoming.avanan?.baseUrl) assertHttpsUrl(incoming.avanan.baseUrl);
-  if (incoming.sonicwall?.baseUrl) assertHttpsUrl(incoming.sonicwall.baseUrl);
-  if (incoming.sonicwall?.nsmBaseUrl) assertHttpsUrl(incoming.sonicwall.nsmBaseUrl);
+  assertSavedHost(microsoft.loginHost, ["microsoftonline.com", "microsoftonline.us"], "Microsoft login");
+  assertSavedHost(microsoft.graphHost, ["microsoft.com", "microsoft.us"], "Microsoft Graph");
+  assertSavedUrl(incoming.ninjaone?.baseUrl);
+  assertSavedUrl(incoming.huntress?.baseUrl);
+  assertSavedUrl(incoming.avanan?.baseUrl);
+  assertSavedUrl(incoming.sonicwall?.baseUrl);
+  assertSavedUrl(incoming.sonicwall?.nsmBaseUrl);
 }
 
 export function createApp(options = {}) {
@@ -396,13 +413,17 @@ export function createApp(options = {}) {
       return;
     }
     if (req.method === "POST" && pathname === "/admin/credentials") {
-      const incoming = groupSourceFields(body);
+      const sourceName = typeof body.source === "string" ? body.source.trim() : "";
+      if (sourceName === "halo") throw new HttpError(400, "Halo credentials are saved separately.");
+      if (sourceName && !COLLECT_SOURCES.includes(sourceName)) throw new HttpError(400, "Unknown source.");
+      const grouped = groupSourceFields(body);
+      const incoming = sourceName ? { [sourceName]: grouped[sourceName] || {} } : grouped;
       try {
         validateSourceUrls(incoming);
       } catch (error) {
         throw new HttpError(400, error.message);
       }
-      saveSourceCredentials(configDir, incoming);
+      saveSourceCredentials(configDir, incoming, sourceName ? { only: [sourceName] } : {});
       if (wantsJson(req)) {
         sendJson(res, 200, { ok: true });
         return;
