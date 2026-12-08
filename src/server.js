@@ -12,10 +12,11 @@ import {
   resolveHost,
   resolvePort,
 } from "./constants.js";
+import { validateSourceUrls } from "./credential-urls.js";
 import { SightlineDb } from "./db.js";
 import { buildDashboard } from "./dashboard.js";
 import { runHaloImport } from "./halo/importer.js";
-import { assertHostname, assertHttpsUrl, hostnameOf } from "./hosts.js";
+import { assertHttpsUrl } from "./hosts.js";
 import {
   credentialsPage,
   dashboardPage,
@@ -27,8 +28,12 @@ import {
   noticeText,
   setupPage,
   syncPage,
+  usePageVersion,
   usersPage,
 } from "./html.js";
+import { REFRESH_SCRIPT } from "./refresh-client.js";
+import { CREDENTIAL_FIELDS } from "./sources/fields.js";
+import { readSourceVersion } from "./version.js";
 import { hashPassword, validatePassword, validateUsername, verifyPassword } from "./passwords.js";
 import { collectSecrets, redact } from "./redact.js";
 import { tickSchedule } from "./scheduler.js";
@@ -142,36 +147,10 @@ function groupSourceFields(body) {
   return incoming;
 }
 
-function filled(value) {
-  return String(value ?? "").trim();
-}
-
-function assertSavedHost(value, suffixes, label) {
-  const text = filled(value);
-  if (!text) return;
-  assertHostname(hostnameOf(text), suffixes, label);
-}
-
-function assertSavedUrl(value) {
-  const text = filled(value);
-  if (!text) return;
-  try {
-    assertHttpsUrl(text);
-  } catch (error) {
-    if (error instanceof TypeError) throw new Error(`Invalid URL: ${text}`);
-    throw error;
-  }
-}
-
-function validateSourceUrls(incoming) {
-  const microsoft = incoming.microsoft365 || {};
-  assertSavedHost(microsoft.loginHost, ["microsoftonline.com", "microsoftonline.us"], "Microsoft login");
-  assertSavedHost(microsoft.graphHost, ["microsoft.com", "microsoft.us"], "Microsoft Graph");
-  assertSavedUrl(incoming.ninjaone?.baseUrl);
-  assertSavedUrl(incoming.huntress?.baseUrl);
-  assertSavedUrl(incoming.avanan?.baseUrl);
-  assertSavedUrl(incoming.sonicwall?.baseUrl);
-  assertSavedUrl(incoming.sonicwall?.nsmBaseUrl);
+function versionProvider(options) {
+  if (typeof options.version === "function") return options.version;
+  const fixed = options.version == null || options.version === "" ? readSourceVersion() : String(options.version);
+  return () => fixed;
 }
 
 export function createApp(options = {}) {
@@ -224,6 +203,8 @@ export function createApp(options = {}) {
     });
   }
 
+  const versionOf = versionProvider(options);
+  usePageVersion(versionOf);
   const scheduleIntervalMs = options.scheduleIntervalMs ?? SCHEDULE_INTERVAL_MS;
   const interval = setInterval(() => {
     tick().catch((error) => {
@@ -249,6 +230,15 @@ export function createApp(options = {}) {
     if (req.method === "GET" && pathname === "/styles.css") {
       res.writeHead(200, { ...securityHeaders(), "content-type": "text/css; charset=utf-8" });
       res.end(styles);
+      return;
+    }
+    if (req.method === "GET" && pathname === "/refresh.js") {
+      res.writeHead(200, { ...securityHeaders(), "content-type": "text/javascript; charset=utf-8" });
+      res.end(REFRESH_SCRIPT);
+      return;
+    }
+    if (req.method === "GET" && pathname === "/version") {
+      sendJson(res, 200, { version: versionOf() });
       return;
     }
 
@@ -404,11 +394,14 @@ export function createApp(options = {}) {
 
     if (req.method === "GET" && pathname === "/admin/credentials") {
       const values = loadSourceCredentials(configDir);
+      const requested = String(url.searchParams.get("edit") || "");
+      const editing = COLLECT_SOURCES.includes(requested) ? requested : "";
       sendHtml(res, 200, credentialsPage({
         user,
         values,
         presence: presenceFrom(values),
         notice,
+        editing,
       }));
       return;
     }
@@ -418,10 +411,34 @@ export function createApp(options = {}) {
       if (sourceName && !COLLECT_SOURCES.includes(sourceName)) throw new HttpError(400, "Unknown source.");
       const grouped = groupSourceFields(body);
       const incoming = sourceName ? { [sourceName]: grouped[sourceName] || {} } : grouped;
+      if (sourceName && body.intent === "edit") {
+        if (wantsJson(req)) {
+          sendJson(res, 200, { ok: true, editing: sourceName });
+          return;
+        }
+        redirect(res, `/admin/credentials?edit=${encodeURIComponent(sourceName)}`);
+        return;
+      }
       try {
         validateSourceUrls(incoming);
       } catch (error) {
-        throw new HttpError(400, error.message);
+        if (wantsJson(req)) throw new HttpError(400, error.message);
+        const values = loadSourceCredentials(configDir);
+        const posted = sourceName ? incoming[sourceName] : null;
+        if (posted) {
+          for (const field of CREDENTIAL_FIELDS[sourceName] || []) {
+            if (field.secret || posted[field.name] == null) continue;
+            values[sourceName][field.name] = String(posted[field.name]);
+          }
+        }
+        sendHtml(res, 400, credentialsPage({
+          user,
+          values,
+          presence: presenceFrom(values),
+          error: error.message,
+          editing: error.source || sourceName,
+        }));
+        return;
       }
       saveSourceCredentials(configDir, incoming, sourceName ? { only: [sourceName] } : {});
       if (wantsJson(req)) {

@@ -37,7 +37,14 @@ function formatTime(iso, timeZone) {
   }).format(date);
 }
 
+let versionProvider = () => "";
+
+export function usePageVersion(provider) {
+  versionProvider = typeof provider === "function" ? provider : () => String(provider ?? "");
+}
+
 function layout({ title, user, body, notice, error }) {
+  const version = versionProvider();
   const nav = user
     ? `<nav>
         <a href="/">Dashboard</a>
@@ -54,8 +61,10 @@ function layout({ title, user, body, notice, error }) {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="sightline-version" content="${escapeHtml(version)}">
   <title>${escapeHtml(title)} · Sightline</title>
   <link rel="stylesheet" href="/styles.css">
+  <script src="/refresh.js" defer></script>
 </head>
 <body>
   <header class="top">
@@ -200,8 +209,9 @@ export function usersPage({ user, users, error, notice }) {
   });
 }
 
-export function credentialsPage({ user, presence, values, error, notice }) {
+export function credentialsPage({ user, presence, values, error, notice, editing }) {
   const blocks = Object.entries(CREDENTIAL_FIELDS).map(([source, fields]) => {
+    const label = SOURCE_LABELS[source];
     const inputs = fields.map((field) => {
       const saved = presence?.[source]?.[field.name];
       const shown = field.secret ? "" : (values?.[source]?.[field.name] ?? "");
@@ -209,12 +219,15 @@ export function credentialsPage({ user, presence, values, error, notice }) {
         <input id="${source}-${field.name}" name="${source}__${field.name}" type="${field.secret ? "password" : "text"}" value="${escapeHtml(shown)}" autocomplete="off" ${field.secret ? 'placeholder="Leave blank to keep the saved value"' : ""}>
         ${field.secret && saved ? `<label class="check"><input type="checkbox" name="${source}__clear_${field.name}" value="1"> Clear saved secret</label>` : ""}`;
     }).join("");
-    const label = SOURCE_LABELS[source];
-    return `<form method="post" action="/admin/credentials" class="panel">
+    const open = editing === source ? " editing" : "";
+    return `<form method="post" action="/admin/credentials" class="panel${open}" id="credentials-${escapeHtml(source)}">
       <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
       <input type="hidden" name="source" value="${escapeHtml(source)}">
       <fieldset><legend>${escapeHtml(label)}</legend>${inputs}</fieldset>
-      <div class="actions"><button type="submit">Save ${escapeHtml(label)}</button></div>
+      <div class="actions">
+        <button type="submit" name="intent" value="save">Save ${escapeHtml(label)}</button>
+        <button type="submit" name="intent" value="edit">Edit ${escapeHtml(label)}</button>
+      </div>
     </form>`;
   }).join("");
   return layout({
@@ -223,7 +236,7 @@ export function credentialsPage({ user, presence, values, error, notice }) {
     error,
     notice,
     body: `<h1>Source credentials</h1>
-      <p class="lede">Secrets stay in <code>config/credentials.json</code> on this computer and are not written into the database or the dashboard HTML. Each source saves on its own. A blank optional URL keeps that vendor's default. Halo credentials are stored in a separate file.</p>
+      <p class="lede">Secrets stay in <code>config/credentials.json</code> on this computer and are not written into the database or the dashboard HTML. Save or edit one source at a time. A blank optional URL keeps that vendor's default. Halo credentials are stored in a separate file.</p>
       ${blocks}`,
   });
 }

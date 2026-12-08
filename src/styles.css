@@ -70,6 +70,16 @@ h2 { font-size: 1.05rem; margin: 0 0 8px; }
   background: var(--error-bg);
   color: var(--error);
 }
+.refresh-prompt {
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin: 0 0 16px;
+  background: var(--stale-bg);
+  color: var(--stale);
+  font-weight: 650;
+}
+.refresh-prompt a { font-weight: 700; }
+.panel.editing { outline: 2px solid var(--navy); }
 .notice {
   border-radius: 10px;
   padding: 12px 14px;
