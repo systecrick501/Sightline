@@ -74,10 +74,15 @@ export function loadHaloConfig(configDir) {
   return pickFields(parsed, HALO_FIELDS);
 }
 
-export function saveSourceCredentials(configDir, incoming, { replace = false } = {}) {
+export function saveSourceCredentials(configDir, incoming, { replace = false, only = null } = {}) {
   const existing = loadSourceCredentials(configDir);
+  const limit = only ?? COLLECT_SOURCES;
   const next = {};
   for (const source of COLLECT_SOURCES) {
+    if (!limit.includes(source)) {
+      next[source] = { ...existing[source] };
+      continue;
+    }
     next[source] = {};
     for (const field of CREDENTIAL_FIELDS[source]) {
       const posted = incoming?.[source]?.[field.name];
@@ -87,7 +92,7 @@ export function saveSourceCredentials(configDir, incoming, { replace = false } =
         else if (posted) next[source][field.name] = String(posted);
         else next[source][field.name] = existing[source][field.name] || "";
       } else if (replace || posted != null) {
-        next[source][field.name] = posted == null ? "" : String(posted);
+        next[source][field.name] = posted == null ? "" : String(posted).trim();
       } else {
         next[source][field.name] = existing[source][field.name] || "";
       }
