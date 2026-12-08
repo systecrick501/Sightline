@@ -75,6 +75,8 @@ docker compose up -d --build
 
 Do not delete `data` or those two credential files when you update. Deleting them removes customers, users, or API keys. Recreating the container keeps those files on the host.
 
+Docker Compose sets `SIGHTLINE_CONFIG_DIR=/app/config` and `SIGHTLINE_DATA=/app/data/sightline.sqlite`. Those paths are the `./config` and `./data` mounts. A credential saved in the UI is written to `config/credentials.json` on that mount, and sync reads the same file.
+
 ## Setup without Docker
 
 ```bash
@@ -101,8 +103,8 @@ Optional environment variables:
 | --- | --- |
 | `SIGHTLINE_PORT` | `3847` (port 8080 is refused) |
 | `SIGHTLINE_HOST` | `127.0.0.1` (Docker Compose sets `0.0.0.0`) |
-| `SIGHTLINE_DATA` | `data/sightline.sqlite` |
-| `SIGHTLINE_CONFIG_DIR` | `config` |
+| `SIGHTLINE_DATA` | `data/sightline.sqlite` under the application directory (`/app/data/sightline.sqlite` in Docker) |
+| `SIGHTLINE_CONFIG_DIR` | `config` under the application directory (`/app/config` in Docker) |
 
 ## Roles
 

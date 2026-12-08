@@ -11,6 +11,8 @@ test("Docker image uses Node.js 22 and does not bake in secrets", () => {
   assert.doesNotMatch(dockerfile, /^FROM\s+\S*bun/im);
   assert.match(dockerfile, /SIGHTLINE_HOST=0\.0\.0\.0/);
   assert.match(dockerfile, /SIGHTLINE_PORT=3847/);
+  assert.match(dockerfile, /SIGHTLINE_CONFIG_DIR=\/app\/config/);
+  assert.match(dockerfile, /SIGHTLINE_DATA=\/app\/data\/sightline\.sqlite/);
   assert.doesNotMatch(dockerfile, /8080/);
   assert.doesNotMatch(dockerfile, /COPY[^\n]*credentials\.json/);
   assert.doesNotMatch(dockerfile, /COPY[^\n]*halo\.json/);
@@ -28,6 +30,8 @@ test("Compose publishes 3847, restarts, and persists the database and credential
   assert.doesNotMatch(compose, /8080/);
   assert.match(compose, /SIGHTLINE_HOST:\s*0\.0\.0\.0/);
   assert.match(compose, /SIGHTLINE_PORT:\s*"3847"/);
+  assert.match(compose, /SIGHTLINE_CONFIG_DIR:\s*\/app\/config/);
+  assert.match(compose, /SIGHTLINE_DATA:\s*\/app\/data\/sightline\.sqlite/);
   assert.match(compose, /restart:\s*unless-stopped/);
   assert.match(compose, /\.\/data:\/app\/data/);
   assert.match(compose, /\.\/config:\/app\/config/);

@@ -1,5 +1,5 @@
 import { COLLECT_SOURCES } from "./constants.js";
-import { isConfigured } from "./config-store.js";
+import { configurationError } from "./config-store.js";
 import { matchCustomers } from "./match.js";
 import { collectSecrets, redact } from "./redact.js";
 import { SOURCE_CLIENTS } from "./sources/index.js";
@@ -24,9 +24,8 @@ export async function runSync({
       const at = now.toISOString();
       try {
         const sourceCredentials = credentials?.[source] ?? {};
-        if (!isConfigured(source, sourceCredentials)) {
-          throw new Error("Credentials are not configured");
-        }
+        const problem = configurationError(source, sourceCredentials);
+        if (problem) throw new Error(problem);
         if (credentials?.halo) {
           throw new Error("Halo credentials must not be passed to a source sync");
         }

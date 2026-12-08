@@ -10,7 +10,7 @@ export function cellState({ mapping, snapshot, failing }) {
   const linked = mapping && (String(mapping.external_id || "").trim() || String(mapping.external_name || "").trim());
   if (!linked) return { state: "unmapped", label: "Not mapped" };
   if (!snapshot) {
-    return failing ? { state: "error", label: "Error" } : { state: "empty", label: "No data" };
+    return failing ? { state: "error", label: "Mapped" } : { state: "mapped", label: "Mapped" };
   }
   if (snapshot.detail?.error) {
     return { state: "error", label: "Error", detail: snapshot.detail.error };

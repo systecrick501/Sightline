@@ -3,7 +3,7 @@ import http from "node:http";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { loadHaloConfig, loadSourceCredentials, saveHaloConfig, saveSourceCredentials } from "./config-store.js";
+import { configurationError, loadHaloConfig, loadSourceCredentials, resolveConfigDir, resolveDbPath, saveHaloConfig, saveSourceCredentials } from "./config-store.js";
 import {
   COLLECT_SOURCES,
   DEFAULT_HOST,
@@ -155,8 +155,8 @@ function versionProvider(options) {
 
 export function createApp(options = {}) {
   assertNodeRuntime();
-  const dbPath = options.dbPath ?? process.env.SIGHTLINE_DATA ?? path.join(rootDir, "data", "sightline.sqlite");
-  const configDir = options.configDir ?? process.env.SIGHTLINE_CONFIG_DIR ?? path.join(rootDir, "config");
+  const dbPath = options.dbPath ?? resolveDbPath(rootDir, process.env.SIGHTLINE_DATA);
+  const configDir = options.configDir ?? resolveConfigDir(rootDir, process.env.SIGHTLINE_CONFIG_DIR);
   const runDir = options.runDir === undefined ? path.join(rootDir, "run") : options.runDir;
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const collectors = options.collectors;
@@ -411,14 +411,6 @@ export function createApp(options = {}) {
       if (sourceName && !COLLECT_SOURCES.includes(sourceName)) throw new HttpError(400, "Unknown source.");
       const grouped = groupSourceFields(body);
       const incoming = sourceName ? { [sourceName]: grouped[sourceName] || {} } : grouped;
-      if (sourceName && body.intent === "edit") {
-        if (wantsJson(req)) {
-          sendJson(res, 200, { ok: true, editing: sourceName });
-          return;
-        }
-        redirect(res, `/admin/credentials?edit=${encodeURIComponent(sourceName)}`);
-        return;
-      }
       try {
         validateSourceUrls(incoming);
       } catch (error) {
@@ -440,12 +432,29 @@ export function createApp(options = {}) {
         }));
         return;
       }
-      saveSourceCredentials(configDir, incoming, sourceName ? { only: [sourceName] } : {});
-      if (wantsJson(req)) {
-        sendJson(res, 200, { ok: true });
+      const stored = saveSourceCredentials(configDir, incoming, sourceName ? { only: [sourceName] } : {});
+      const incomplete = (sourceName ? [sourceName] : Object.keys(incoming))
+        .map((source) => configurationError(source, stored[source]))
+        .find((problem) => problem && (sourceName || problem !== "Credentials are not configured"));
+      if (incomplete) {
+        if (wantsJson(req)) throw new HttpError(400, incomplete);
+        sendHtml(res, 400, credentialsPage({
+          user,
+          values: stored,
+          presence: presenceFrom(stored),
+          error: incomplete,
+          editing: sourceName,
+        }));
         return;
       }
-      redirect(res, "/admin/credentials?notice=saved");
+      if (wantsJson(req)) {
+        sendJson(res, 200, { ok: true, editing: body.intent === "edit" ? sourceName : "" });
+        return;
+      }
+      const location = sourceName && body.intent === "edit"
+        ? `/admin/credentials?edit=${encodeURIComponent(sourceName)}&notice=saved`
+        : "/admin/credentials?notice=saved";
+      redirect(res, location);
       return;
     }
 
@@ -485,13 +494,17 @@ export function createApp(options = {}) {
       const tenant = db.listTenants().find((item) => item.id === tenantId);
       if (!tenant) throw new HttpError(404, "Customer not found.");
       for (const source of MAPPING_SOURCES) {
+        const clear = String(body[`${source}__clear`] ?? "") === "1";
+        const externalId = String(body[`${source}__external_id`] ?? "").trim();
+        const externalName = String(body[`${source}__external_name`] ?? "").trim();
+        if (!clear && !externalId && !externalName) continue;
         db.upsertMapping({
           tenantId,
           source,
-          externalId: String(body[`${source}__external_id`] ?? ""),
-          externalName: String(body[`${source}__external_name`] ?? ""),
-          haloContractId: source === "halo" ? String(body.halo__halo_contract_id ?? "") : "",
-          haloAssetId: source === "halo" ? String(body.halo__halo_asset_id ?? "") : "",
+          externalId: clear ? "" : externalId,
+          externalName: clear ? "" : externalName,
+          haloContractId: source === "halo" ? String(body.halo__halo_contract_id ?? "").trim() : "",
+          haloAssetId: source === "halo" ? String(body.halo__halo_asset_id ?? "").trim() : "",
         });
       }
       if (wantsJson(req)) {

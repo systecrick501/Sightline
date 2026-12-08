@@ -16,7 +16,9 @@ COPY src ./src
 USER root
 
 ENV SIGHTLINE_HOST=0.0.0.0 \
-    SIGHTLINE_PORT=3847
+    SIGHTLINE_PORT=3847 \
+    SIGHTLINE_CONFIG_DIR=/app/config \
+    SIGHTLINE_DATA=/app/data/sightline.sqlite
 
 EXPOSE 3847
 

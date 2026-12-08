@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { COLLECT_SOURCES } from "./constants.js";
+import { COLLECT_SOURCES, SOURCE_LABELS } from "./constants.js";
 import { HALO_FIELDS } from "./halo/fields.js";
 import { CREDENTIAL_FIELDS } from "./sources/index.js";
 
@@ -21,8 +21,33 @@ function readJson(file) {
 
 function writeJson(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
-  fs.chmodSync(file, 0o600);
+  const handle = fs.openSync(file, "w", 0o600);
+  try {
+    fs.writeFileSync(handle, `${JSON.stringify(value, null, 2)}\n`);
+    fs.fsyncSync(handle);
+  } finally {
+    fs.closeSync(handle);
+  }
+  try {
+    fs.chmodSync(file, 0o600);
+  } catch (error) {
+    if (error?.code !== "EPERM" && error?.code !== "ENOTSUP" && error?.code !== "EACCES") throw error;
+  }
+}
+
+function resolveUnderRoot(rootDir, value, fallback) {
+  const raw = value == null ? "" : String(value).trim();
+  if (!raw) return path.resolve(rootDir, fallback);
+  if (path.isAbsolute(raw)) return path.resolve(raw);
+  return path.resolve(rootDir, raw);
+}
+
+export function resolveConfigDir(rootDir, value) {
+  return resolveUnderRoot(rootDir, value, "config");
+}
+
+export function resolveDbPath(rootDir, value) {
+  return resolveUnderRoot(rootDir, value, path.join("data", "sightline.sqlite"));
 }
 
 function pickFields(raw, fields) {
@@ -121,11 +146,19 @@ export function saveHaloConfig(configDir, incoming) {
 }
 
 export function isConfigured(source, credentials) {
+  return configurationError(source, credentials) === "";
+}
+
+export function configurationError(source, credentials) {
   const fields = CREDENTIAL_FIELDS[source] || [];
-  return fields.filter((field) => field.required).every((field) => {
-    const value = credentials?.[field.name];
-    return typeof value === "string" && value.trim() !== "";
-  });
+  const missing = fields.filter((field) => field.required && String(credentials?.[field.name] ?? "").trim() === "");
+  if (missing.length === 0) return "";
+  const saved = fields.some((field) => String(credentials?.[field.name] ?? "").trim() !== "");
+  if (!saved) return "Credentials are not configured";
+  const label = SOURCE_LABELS[source] || source;
+  const names = missing.map((field) => field.label.replace(/\s*\(optional\)\s*$/i, ""));
+  const verb = names.length === 1 ? "is" : "are";
+  return `${label}: ${names.join(", ")} ${verb} required`;
 }
 
 export function credentialPresence(credentials) {
