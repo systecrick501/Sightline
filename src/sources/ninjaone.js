@@ -1,3 +1,4 @@
+import { ninjaAsset } from "../assets.js";
 import { assertHostname, originOf } from "../hosts.js";
 import { acquireClientCredentialsToken } from "./oauth.js";
 import { readOnlyGet } from "./read-only-http.js";
@@ -48,6 +49,10 @@ export class NinjaOneClient {
     const customers = organizations.map((org) => {
       const externalId = String(org.id ?? "");
       const deviceCount = counts.get(externalId) ?? 0;
+      const assets = devices
+        .filter((device) => String(device.organizationId ?? device.organization_id ?? "") === externalId)
+        .map((device) => ninjaAsset(device))
+        .filter(Boolean);
       return {
         externalId,
         externalName: String(org.name ?? ""),
@@ -55,6 +60,7 @@ export class NinjaOneClient {
         deviceCount,
         licenseCount: null,
         licenses: [],
+        assets,
         error: null,
       };
     });

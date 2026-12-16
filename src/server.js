@@ -18,10 +18,12 @@ import { buildDashboard } from "./dashboard.js";
 import { runHaloImport } from "./halo/importer.js";
 import { assertHttpsUrl } from "./hosts.js";
 import {
+  accountPasswordPage,
   credentialsPage,
   dashboardPage,
   forbiddenPage,
   haloPage,
+  infrastructurePage,
   loginPage,
   mappingsPage,
   messagePage,
@@ -334,6 +336,36 @@ export function createApp(options = {}) {
       sendJson(res, 200, buildDashboard(db));
       return;
     }
+    if (req.method === "GET" && pathname === "/infrastructure") {
+      sendHtml(res, 200, infrastructurePage({
+        user,
+        assets: db.listAssets(),
+        notice,
+      }));
+      return;
+    }
+    if (pathname === "/account/password") {
+      if (req.method === "GET") {
+        sendHtml(res, 200, accountPasswordPage({ user, notice }));
+        return;
+      }
+      if (req.method === "POST") {
+        assertCsrf(user, body, req);
+        const passwordError = validatePassword(body.password);
+        if (passwordError) {
+          if (wantsJson(req)) throw new HttpError(400, passwordError);
+          sendHtml(res, 400, accountPasswordPage({ user, error: passwordError }));
+          return;
+        }
+        db.updateUser(user.user_id, { passwordHash: hashPassword(body.password) });
+        if (wantsJson(req)) {
+          sendJson(res, 200, { ok: true });
+          return;
+        }
+        redirect(res, "/account/password?notice=password-changed");
+        return;
+      }
+    }
 
     if (pathname.startsWith("/admin") || pathname.startsWith("/api/")) {
       if (user.role !== "admin") {
@@ -389,6 +421,29 @@ export function createApp(options = {}) {
         return;
       }
       redirect(res, "/admin/users?notice=user-deleted");
+      return;
+    }
+    const userPassword = pathname.match(/^\/admin\/users\/(\d+)\/password$/);
+    if (req.method === "POST" && userPassword) {
+      const id = Number(userPassword[1]);
+      const account = db.getUserById(id);
+      if (!account) throw new HttpError(404, "User not found.");
+      const passwordError = validatePassword(body.password);
+      if (passwordError) {
+        if (wantsJson(req)) throw new HttpError(400, passwordError);
+        sendHtml(res, 400, usersPage({
+          user,
+          users: db.listUsers(),
+          error: passwordError,
+        }));
+        return;
+      }
+      db.updateUser(id, { passwordHash: hashPassword(body.password) });
+      if (wantsJson(req)) {
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+      redirect(res, "/admin/users?notice=password-changed");
       return;
     }
 
@@ -512,6 +567,24 @@ export function createApp(options = {}) {
         return;
       }
       redirect(res, "/admin/mappings?notice=saved");
+      return;
+    }
+    if (req.method === "POST" && pathname === "/admin/unmapped/map") {
+      const linked = linkUnmapped(db, body, { create: false });
+      if (wantsJson(req)) {
+        sendJson(res, 200, { ok: true, tenantId: linked.tenantId });
+        return;
+      }
+      redirect(res, "/admin/mappings?notice=tenant-mapped");
+      return;
+    }
+    if (req.method === "POST" && pathname === "/admin/unmapped/create") {
+      const linked = linkUnmapped(db, body, { create: true });
+      if (wantsJson(req)) {
+        sendJson(res, 200, { ok: true, tenantId: linked.tenantId });
+        return;
+      }
+      redirect(res, "/admin/mappings?notice=tenant-created");
       return;
     }
 
@@ -677,6 +750,31 @@ export function createApp(options = {}) {
     timeZone,
     close,
   };
+}
+
+function linkUnmapped(db, body, { create }) {
+  const source = String(body.source ?? "").trim();
+  const externalId = String(body.external_id ?? "").trim();
+  if (!COLLECT_SOURCES.includes(source)) throw new HttpError(400, "Unknown source.");
+  const row = db.getUnmapped(source, externalId);
+  if (!row) throw new HttpError(404, "That source record is no longer unmapped.");
+  let tenantId = Number(body.tenant_id);
+  if (create) {
+    const displayName = String(row.external_name || row.external_id).trim().slice(0, 120);
+    if (!displayName) throw new HttpError(400, "Customer name is required.");
+    tenantId = db.createTenant({ displayName, createdAt: new Date().toISOString() });
+  } else {
+    const tenant = db.listTenants().find((item) => item.id === tenantId);
+    if (!tenant) throw new HttpError(400, "Choose a customer.");
+  }
+  db.upsertSourceLink({
+    tenantId,
+    source,
+    externalId: row.external_id,
+    externalName: row.external_name,
+  });
+  db.deleteUnmapped(source, externalId);
+  return { tenantId };
 }
 
 function presenceFrom(values) {

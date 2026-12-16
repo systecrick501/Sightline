@@ -143,3 +143,8 @@ pre.payload {
 form.inline { display: inline; }
 .check { display: flex; gap: 8px; align-items: center; }
 .check input { width: auto; }
+input.compact { max-width: 220px; display: inline-block; width: auto; margin-right: 8px; }
+td form { margin: 4px 0; }
+ul.pulled { list-style: none; padding: 0; }
+ul.pulled li { border-top: 1px solid var(--line); padding: 12px 0; }
+ul.pulled select { max-width: 280px; }

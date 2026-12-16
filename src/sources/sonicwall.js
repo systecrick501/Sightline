@@ -1,3 +1,4 @@
+import { sonicWallAsset, sonicWallProducts } from "../assets.js";
 import { assertHostname, originOf } from "../hosts.js";
 import { readOnlyGet } from "./read-only-http.js";
 import { requestAccessCode, requestNsmSession } from "./sonicwall-auth.js";
@@ -50,13 +51,15 @@ export class SonicWallClient {
         String(item.serviceNameDisp || "").toLowerCase().includes("network security manager"));
     if (!externalId || !service?.tenantSerial) {
       const productCount = numberOrNull(tenant.productCount);
+      const assets = sonicWallProducts(tenant).map((product) => sonicWallAsset(product)).filter(Boolean);
       return {
         externalId,
         externalName,
         enabled: true,
-        deviceCount: productCount ?? 0,
+        deviceCount: productCount ?? assets.length,
         licenseCount: null,
         licenses: [],
+        assets,
         error: null,
         status: service ? "missing_nsm_serial" : "no_nsm_service",
       };
@@ -112,6 +115,7 @@ function normalizeDevices(externalId, externalName, devices) {
     deviceCount: devices.length,
     licenseCount: sawLicenseField ? licenses.length : null,
     licenses,
+    assets: devices.map((device) => sonicWallAsset(device)).filter(Boolean),
     error: null,
   };
 }
