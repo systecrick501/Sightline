@@ -9,6 +9,8 @@ const NOTICES = {
   "user-deleted": "User deleted.",
   "tenant-created": "Customer added.",
   "tenant-deleted": "Customer removed.",
+  "tenant-mapped": "Mapped that source record to the customer.",
+  "password-changed": "Password updated.",
   "halo-sent": "Halo importer sent the update.",
 };
 
@@ -48,6 +50,8 @@ function layout({ title, user, body, notice, error }) {
   const nav = user
     ? `<nav>
         <a href="/">Dashboard</a>
+        <a href="/infrastructure">Infrastructure</a>
+        <a href="/account/password">Password</a>
         ${user.role === "admin" ? `<a href="/admin/users">Users</a><a href="/admin/credentials">Credentials</a><a href="/admin/mappings">Tenants</a><a href="/admin/halo">Halo importer</a><a href="/admin/sync">Sync</a>` : ""}
         <span class="who">${escapeHtml(user.username)} <span class="role">${user.role === "admin" ? "Admin" : "View only"}</span></span>
         <form class="inline" method="post" action="/logout">
@@ -155,7 +159,7 @@ export function dashboardPage({ user, dashboard, timeZone, notice }) {
         </tbody>
       </table></div>`;
   const unmapped = dashboard.unmapped.length
-    ? `<p class="muted">${dashboard.unmapped.length} source record${dashboard.unmapped.length === 1 ? "" : "s"} are not mapped to a customer.</p>`
+    ? `<p class="muted">${dashboard.unmapped.length} source record${dashboard.unmapped.length === 1 ? " is" : "s are"} not mapped to a customer.</p>`
     : "";
   const sync = user.role === "admin"
     ? `<form method="post" action="/api/sync"><input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}"><button type="submit">Sync now</button></form>`
@@ -187,6 +191,11 @@ export function usersPage({ user, users, error, notice }) {
   const rows = users.map((account) => `<tr>
     <td>${escapeHtml(account.username)}</td>
     <td>${account.role === "admin" ? "Admin" : "View only"}</td>
+    <td><form method="post" action="/admin/users/${account.id}/password">
+      <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
+      <input class="compact" type="password" name="password" minlength="12" required autocomplete="new-password" placeholder="New password">
+      <button type="submit">Set password</button>
+    </form></td>
     <td>${account.id === user.user_id ? "Signed in" : `<form method="post" action="/admin/users/${account.id}/delete"><input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}"><button class="secondary" type="submit">Delete</button></form>`}</td>
   </tr>`).join("");
   return layout({
@@ -195,7 +204,7 @@ export function usersPage({ user, users, error, notice }) {
     error,
     notice,
     body: `<h1>Users</h1>
-      <p class="lede">Admins manage users, credentials, tenant mappings, and the Halo importer. View-only users can open the dashboard and nothing else.</p>
+      <p class="lede">Admins manage users, credentials, tenant mappings, and the Halo importer. A new password replaces the saved one. Stored passwords are never shown. View-only users can open the dashboard, critical infrastructure, and their own password.</p>
       <form method="post" action="/admin/users" class="panel">
         <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
         <div class="grid">
@@ -205,7 +214,7 @@ export function usersPage({ user, users, error, notice }) {
         </div>
         <div class="actions"><button type="submit">Create user</button></div>
       </form>
-      <div class="panel scroll"><table><thead><tr><th>Username</th><th>Role</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`,
+      <div class="panel scroll"><table><thead><tr><th>Username</th><th>Role</th><th>Password</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`,
   });
 }
 
@@ -275,8 +284,27 @@ export function mappingsPage({ user, tenants, mappings, unmapped, error, notice 
       </form>
     </section>`;
   }).join("");
+  const tenantOptions = tenants.map((tenant) => `<option value="${tenant.id}">${escapeHtml(tenant.display_name)}</option>`).join("");
   const leftovers = unmapped.length
-    ? `<div class="panel"><h2>Not mapped</h2><ul>${unmapped.map((item) => `<li>${escapeHtml(SOURCE_LABELS[item.source] || item.source)}: ${escapeHtml(item.external_name || item.external_id)} (${escapeHtml(item.external_id)})</li>`).join("")}</ul></div>`
+    ? `<div class="panel"><h2>Pulled from sources</h2>
+        <p>These organizations or sites came back from a sync and are not linked to a customer. Mapping one stores its external id and name. It does not create a Halo client.</p>
+        <ul class="pulled">${unmapped.map((item) => `<li>
+          <strong>${escapeHtml(SOURCE_LABELS[item.source] || item.source)}</strong>:
+          ${escapeHtml(item.external_name || item.external_id)} (${escapeHtml(item.external_id)})
+          <form method="post" action="/admin/unmapped/map">
+            <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
+            <input type="hidden" name="source" value="${escapeHtml(item.source)}">
+            <input type="hidden" name="external_id" value="${escapeHtml(item.external_id)}">
+            <label>Existing customer<select name="tenant_id" ${tenantOptions ? "" : "disabled"}>${tenantOptions || `<option value="">No customers yet</option>`}</select></label>
+            <button type="submit">Map to customer</button>
+          </form>
+          <form method="post" action="/admin/unmapped/create">
+            <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
+            <input type="hidden" name="source" value="${escapeHtml(item.source)}">
+            <input type="hidden" name="external_id" value="${escapeHtml(item.external_id)}">
+            <button type="submit">Create customer</button>
+          </form>
+        </li>`).join("")}</ul></div>`
     : "";
   const empty = tenants.length ? "" : `<div class="panel empty-state"><h2>No customers yet</h2><p>Add the first customer, then map each source name or id.</p></div>`;
   return layout({
@@ -360,6 +388,49 @@ export function syncPage({ user, dashboard, hour, minute, timeZone, error, notic
         <thead><tr><th>Source</th><th>Last success</th><th>Last error</th><th>Error</th><th>Last trigger</th></tr></thead>
         <tbody>${rows}</tbody>
       </table></div>`,
+  });
+}
+
+export function accountPasswordPage({ user, error, notice }) {
+  return layout({
+    title: "Password",
+    user,
+    error,
+    notice,
+    body: `<h1>Change password</h1>
+      <p class="lede">Set a new password of at least 12 characters for ${escapeHtml(user.username)}. The saved password is never shown.</p>
+      <form method="post" action="/account/password" class="panel">
+        <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
+        <label for="password">New password</label>
+        <input id="password" name="password" type="password" minlength="12" required autocomplete="new-password">
+        <div class="actions"><button type="submit">Change password</button></div>
+      </form>`,
+  });
+}
+
+export function infrastructurePage({ user, assets, error, notice }) {
+  const rows = assets.map((asset) => `<tr>
+    <td>${escapeHtml(asset.tenant_name || asset.customer_name || "Unmapped")}</td>
+    <td>${asset.kind === "firewall" ? "Firewall" : "Server"}</td>
+    <td>${escapeHtml(asset.name)}</td>
+    <td>${escapeHtml(SOURCE_LABELS[asset.source] || asset.source)}</td>
+    <td>${asset.renewal_date ? escapeHtml(asset.renewal_date) : `<span class="muted">Unknown</span>`}</td>
+    <td>${asset.end_of_life_date ? escapeHtml(asset.end_of_life_date) : `<span class="muted">Unknown</span>`}</td>
+  </tr>`).join("");
+  const table = assets.length
+    ? `<div class="panel scroll"><table>
+        <thead><tr><th>Customer</th><th>Kind</th><th>Name</th><th>Source</th><th>Renewal</th><th>End of life</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>`
+    : `<div class="panel empty-state"><h2>No servers or firewalls yet</h2><p>Sync NinjaOne and SonicWall to list them. A missing date is shown as Unknown.</p></div>`;
+  return layout({
+    title: "Infrastructure",
+    user,
+    error,
+    notice,
+    body: `<h1>Critical infrastructure</h1>
+      <p class="lede">Servers come from NinjaOne devices whose role is a server. Firewalls come from SonicWall devices and from NinjaOne devices whose role is a firewall. Microsoft 365, Huntress, and Avanan do not return servers, firewalls, renewal dates, or end-of-life dates. NinjaOne's device list has no renewal or end-of-life field, so those stay Unknown unless that device object already includes a warranty or lifecycle date. SonicWall shows a renewal date when a license on the device list includes an expiration. Hardware end of life is not on that list, so it stays Unknown unless the device object already includes an end-of-life field.</p>
+      ${table}`,
   });
 }
 

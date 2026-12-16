@@ -79,6 +79,18 @@ export class SightlineDb {
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS assets (
+        source TEXT NOT NULL,
+        device_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('server', 'firewall')),
+        name TEXT NOT NULL,
+        renewal_date TEXT,
+        end_of_life_date TEXT,
+        tenant_id INTEGER REFERENCES tenants(id) ON DELETE SET NULL,
+        customer_name TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (source, device_id)
+      );
     `);
     const defaults = {
       daily_hour: "2",
@@ -277,11 +289,49 @@ export class SightlineDb {
       .all();
   }
 
+  getUnmapped(source, externalId) {
+    return this.db
+      .prepare("SELECT * FROM unmapped WHERE source = ? AND external_id = ?")
+      .get(source, externalId);
+  }
+
+  deleteUnmapped(source, externalId) {
+    this.db.prepare("DELETE FROM unmapped WHERE source = ? AND external_id = ?").run(source, externalId);
+  }
+
+  upsertSourceLink({ tenantId, source, externalId, externalName }) {
+    const existing = this.db
+      .prepare("SELECT halo_contract_id, halo_asset_id FROM tenant_mappings WHERE tenant_id = ? AND source = ?")
+      .get(tenantId, source);
+    this.upsertMapping({
+      tenantId,
+      source,
+      externalId,
+      externalName,
+      haloContractId: existing?.halo_contract_id ?? "",
+      haloAssetId: existing?.halo_asset_id ?? "",
+    });
+  }
+
+  listAssets() {
+    return this.db
+      .prepare(
+        `SELECT assets.source, assets.device_id, assets.kind, assets.name,
+                assets.renewal_date, assets.end_of_life_date, assets.customer_name,
+                tenants.display_name AS tenant_name
+         FROM assets
+         LEFT JOIN tenants ON tenants.id = assets.tenant_id
+         ORDER BY assets.kind, assets.name COLLATE NOCASE`,
+      )
+      .all();
+  }
+
   recordSourceSuccess(source, { trigger, at }) {
     this.db
       .prepare(
         `UPDATE sync_status
-         SET last_run_at = ?, last_trigger = ?, last_success_at = ?
+         SET last_run_at = ?, last_trigger = ?, last_success_at = ?,
+             last_error_at = NULL, last_error = NULL
          WHERE source = ?`,
       )
       .run(at, trigger, at, source);
@@ -354,7 +404,48 @@ export class SightlineDb {
           String(customer.externalName ?? ""),
         );
       }
+      this.#replaceAssets(source, matched, unmapped);
     });
+  }
+
+  #replaceAssets(source, matched, unmapped) {
+    const rows = new Map();
+    const push = (customer, tenantId) => {
+      for (const asset of customer?.assets || []) {
+        if (!asset || (asset.kind !== "server" && asset.kind !== "firewall")) continue;
+        const deviceId = String(asset.deviceId ?? "").trim();
+        if (!deviceId) continue;
+        rows.set(deviceId, {
+          deviceId,
+          kind: asset.kind,
+          name: String(asset.name || deviceId),
+          renewalDate: asset.renewalDate || null,
+          endOfLifeDate: asset.endOfLifeDate || null,
+          tenantId: tenantId ?? null,
+          customerName: String(customer.externalName || ""),
+        });
+      }
+    };
+    for (const item of matched) push(item.customer, item.mapping.tenant_id);
+    for (const customer of unmapped) push(customer, null);
+    this.db.prepare("DELETE FROM assets WHERE source = ?").run(source);
+    const insert = this.db.prepare(
+      `INSERT INTO assets
+         (source, device_id, kind, name, renewal_date, end_of_life_date, tenant_id, customer_name)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const asset of rows.values()) {
+      insert.run(
+        source,
+        asset.deviceId,
+        asset.kind,
+        asset.name,
+        asset.renewalDate,
+        asset.endOfLifeDate,
+        asset.tenantId,
+        asset.customerName,
+      );
+    }
   }
 }
 
