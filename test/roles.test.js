@@ -231,7 +231,8 @@ test("admin, operator, and view-only keep their own access", async () => {
     assert.equal(viewerHome.status, 200);
     assert.match(viewerHome.text, /View only/);
     assert.match(viewerHome.text, /href="\/account"/);
-    assert.match(viewerHome.text, /href="\/infrastructure"/);
+    assert.match(viewerHome.text, /Critical infrastructure/);
+    assert.doesNotMatch(viewerHome.text, /href="\/infrastructure"/);
     assert.doesNotMatch(viewerHome.text, /Sync now/);
     assert.doesNotMatch(viewerHome.text, /href="\/admin\//);
     assert.doesNotMatch(viewerHome.text, /href="\/account\/password"/);

@@ -215,7 +215,7 @@ test("critical infrastructure lists servers and firewalls and unknown dates", as
       },
     });
     await request(app, "POST", "/api/sync", { cookie, json: true, body: { _csrf: csrf } });
-    const page = await request(app, "GET", "/infrastructure", { cookie });
+    const page = await request(app, "GET", "/", { cookie });
     assert.equal(page.status, 200);
     assert.match(page.text, /DC1/);
     assert.match(page.text, /2027-05-01/);
@@ -238,7 +238,7 @@ test("critical infrastructure lists servers and firewalls and unknown dates", as
       json: true,
       body: { username: "vera", password: "view-only-pass-1" },
     }));
-    const viewerPage = await request(app, "GET", "/infrastructure", { cookie: viewer });
+    const viewerPage = await request(app, "GET", "/", { cookie: viewer });
     assert.equal(viewerPage.status, 200);
     assert.match(viewerPage.text, /Critical infrastructure/);
     assert.match(viewerPage.text, /Edge/);

@@ -1,4 +1,11 @@
 export const REFRESH_SCRIPT = `(function () {
+  var tenantSelect = document.querySelector("form.tenant-select select");
+  if (tenantSelect && tenantSelect.form) {
+    tenantSelect.addEventListener("change", function () {
+      if (typeof tenantSelect.form.requestSubmit === "function") tenantSelect.form.requestSubmit();
+      else tenantSelect.form.submit();
+    });
+  }
   var meta = document.querySelector('meta[name="sightline-version"]');
   var pageVersion = meta && meta.getAttribute("content");
   if (!pageVersion) return;
