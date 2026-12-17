@@ -372,23 +372,40 @@ test("admin and read-only agent keys keep their limits", async () => {
       cookie,
       body: { username: "vera", password: "view-only-pass-1", role: "viewer", _csrf: csrf },
     });
-    for (const [username, password] of [["olive", "operator-pass-1"], ["vera", "view-only-pass-1"]]) {
-      const userCookie = cookieFrom(await request(app, "POST", "/login", {
-        json: true,
-        body: { username, password },
-      }));
-      const home = await request(app, "GET", "/", { cookie: userCookie });
-      assert.doesNotMatch(home.text, /href="\/admin\/api-keys"/);
-      const keys = await request(app, "GET", "/admin/api-keys", { cookie: userCookie });
-      assert.equal(keys.status, 403);
-      const userCsrf = csrfFrom(home.text);
-      const attempt = await request(app, "POST", "/admin/api-keys", {
-        cookie: userCookie,
-        json: true,
-        body: { _csrf: userCsrf, name: "stolen", role: "admin" },
-      });
-      assert.equal(attempt.status, 403);
-    }
+    const oliveCookie = cookieFrom(await request(app, "POST", "/login", {
+      json: true,
+      body: { username: "olive", password: "operator-pass-1" },
+    }));
+    const oliveHome = await request(app, "GET", "/", { cookie: oliveCookie });
+    assert.match(oliveHome.text, /href="\/admin\/api-keys"/);
+    assert.doesNotMatch(oliveHome.text, /href="\/admin\/https"/);
+    const oliveKeys = await request(app, "GET", "/admin/api-keys", { cookie: oliveCookie });
+    assert.equal(oliveKeys.status, 200);
+    assert.doesNotMatch(oliveKeys.text, /writer/);
+    assert.doesNotMatch(oliveKeys.text, /value="admin"/);
+    const oliveCsrf = csrfFrom(oliveHome.text);
+    const oliveAdmin = await request(app, "POST", "/admin/api-keys", {
+      cookie: oliveCookie,
+      json: true,
+      body: { _csrf: oliveCsrf, name: "stolen", role: "admin" },
+    });
+    assert.equal(oliveAdmin.status, 403);
+    assert.equal(oliveAdmin.body.error, "Operators can create read-only keys only.");
+    const veraCookie = cookieFrom(await request(app, "POST", "/login", {
+      json: true,
+      body: { username: "vera", password: "view-only-pass-1" },
+    }));
+    const veraHome = await request(app, "GET", "/", { cookie: veraCookie });
+    assert.doesNotMatch(veraHome.text, /href="\/admin\/api-keys"/);
+    const veraKeys = await request(app, "GET", "/admin/api-keys", { cookie: veraCookie });
+    assert.equal(veraKeys.status, 403);
+    const veraCsrf = csrfFrom(veraHome.text);
+    const veraAttempt = await request(app, "POST", "/admin/api-keys", {
+      cookie: veraCookie,
+      json: true,
+      body: { _csrf: veraCsrf, name: "stolen", role: "read-only" },
+    });
+    assert.equal(veraAttempt.status, 403);
   } finally {
     await stopApp(app, dir);
   }

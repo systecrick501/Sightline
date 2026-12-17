@@ -145,7 +145,7 @@ th { font-size: 0.78rem; letter-spacing: 0.04em; text-transform: uppercase; colo
 .count { display: block; color: var(--muted); font-size: 0.82rem; margin-top: 4px; }
 .empty-state { padding: 28px; text-align: center; }
 label { display: block; font-size: 0.88rem; margin: 10px 0 4px; }
-input, select {
+input, select, textarea {
   width: 100%;
   max-width: 420px;
   padding: 8px 10px;
@@ -154,6 +154,7 @@ input, select {
   font: inherit;
   background: white;
 }
+textarea { max-width: 100%; min-height: 8rem; font-family: ui-monospace, monospace; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
 fieldset { border: 1px solid var(--line); border-radius: 10px; margin: 0 0 12px; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
