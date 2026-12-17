@@ -18,6 +18,13 @@ test("an open page is prompted when the server version no longer matches", async
     assert.equal(page.status, 200);
     assert.match(page.text, /name="sightline-version" content="build-alpha"/);
     assert.match(page.text, /src="\/refresh.js"/);
+    assert.match(page.text, /rel="icon" href="\/favicon.svg" type="image\/svg\+xml"/);
+    const icon = await request(app, "GET", "/favicon.svg");
+    assert.equal(icon.status, 200);
+    assert.match(icon.headers.get("content-type"), /image\/svg\+xml/);
+    assert.match(icon.text, /<svg/);
+    assert.match(icon.text, /Sightline/);
+    assert.doesNotMatch(icon.text, /microsoft|ninjaone|huntress|avanan|sonicwall|windows/i);
     const current = await request(app, "GET", "/version");
     assert.equal(current.status, 200);
     assert.equal(current.body.version, "build-alpha");

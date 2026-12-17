@@ -5,7 +5,7 @@ import test from "node:test";
 import { expiresWithinSixMonths, ninjaAsset, sonicWallAsset } from "../src/assets.js";
 import { hashApiKey } from "../src/api-keys.js";
 import { saveSourceCredentials } from "../src/config-store.js";
-import { cookieFrom, csrfFrom, makeApp, request, stopApp } from "./helpers.js";
+import { cookieFrom, csrfFrom, makeApp, mockFetch, request, stopApp } from "./helpers.js";
 
 function utcDay(monthsFromNow, now = new Date()) {
   const date = new Date(now);
@@ -40,7 +40,7 @@ async function signIn(app, username, password) {
   return cookieFrom(login);
 }
 
-test("the all tenants view adds one combined totals row", async () => {
+test("all tenants is one combined row and neither view shows device or license totals", async () => {
   const { app, dir } = await makeApp({
     scheduleIntervalMs: 24 * 60 * 60 * 1000,
     collectors: {
@@ -96,11 +96,24 @@ test("the all tenants view adds one combined totals row", async () => {
     await request(app, "POST", "/api/sync", { cookie, json: true, body: { _csrf: csrf } });
 
     const all = await request(app, "GET", "/", { cookie });
-    assert.match(all.text, /<th scope="row">All Tenants<\/th>\s*(?:<td><\/td>\s*){5}<td>13<\/td>\s*<td>9<\/td>/);
+    assert.match(all.text, /<th scope="row">All Tenants<\/th>/);
+    assert.equal([...all.text.matchAll(/scope="row">/g)].length, 1);
+    assert.doesNotMatch(all.text, /<th>Devices<\/th>/);
+    assert.doesNotMatch(all.text, /<th>Licenses<\/th>/);
+    assert.doesNotMatch(all.text, /scope="row">Contoso/);
+    assert.doesNotMatch(all.text, /scope="row">Fabrikam/);
+    assert.match(all.text, /value="all" selected>All tenants/);
+    assert.match(all.text, new RegExp(`value="${contoso.id}">Contoso`));
+    assert.match(all.text, new RegExp(`value="${fabrikam.id}">Fabrikam`));
     const one = await request(app, "GET", `/?tenant=${contoso.id}`, { cookie });
     assert.doesNotMatch(one.text, /All Tenants/);
-    assert.match(one.text, /<td>4<\/td>/);
-    assert.match(one.text, /<td>3<\/td>/);
+    assert.match(one.text, /scope="row">Contoso/);
+    assert.doesNotMatch(one.text, /<th>Devices<\/th>/);
+    assert.doesNotMatch(one.text, /<th>Licenses<\/th>/);
+    assert.doesNotMatch(one.text, /<td>4<\/td>/);
+    assert.doesNotMatch(one.text, /<td>3<\/td>/);
+    assert.doesNotMatch(one.text, /<td>13<\/td>/);
+    assert.doesNotMatch(one.text, /<td>9<\/td>/);
   } finally {
     await stopApp(app, dir);
   }
@@ -112,12 +125,26 @@ test("all tenants keeps infrastructure that expires within six months", async ()
   assert.equal(expiresWithinSixMonths("2027-06-17", now), true);
   assert.equal(expiresWithinSixMonths("2027-06-18", now), false);
   assert.equal(expiresWithinSixMonths(null, now), false);
-  assert.equal(ninjaAsset({
+  const named = ninjaAsset({
     id: 1,
     nodeClass: "WINDOWS_SERVER",
     displayName: "DC1",
     osName: "Windows Server 2022",
-  }).osFirmware, "Windows Server 2022");
+  });
+  assert.equal(named.osFirmware, "Windows Server 2022");
+  assert.equal(named.manufacturer, null);
+  assert.equal(named.model, null);
+  const detailed = ninjaAsset({
+    id: 3,
+    nodeClass: "WINDOWS_SERVER",
+    displayName: "DC2",
+    os: { name: "Windows Server 2022", version: "2022", buildNumber: "20348", releaseId: "21H2" },
+    system: { manufacturer: "Dell Inc.", model: "PowerEdge R740" },
+  });
+  assert.equal(detailed.osFirmware, "Windows Server 2022 · release 21H2 · build 20348");
+  assert.equal(detailed.manufacturer, "Dell Inc.");
+  assert.equal(detailed.model, "PowerEdge R740");
+  assert.equal(ninjaAsset({ id: 4, nodeClass: "WINDOWS_WORKSTATION", displayName: "PC1" }), null);
   assert.equal(ninjaAsset({ id: 2, nodeClass: "WINDOWS_SERVER", displayName: "Bare" }).osFirmware, null);
   assert.equal(sonicWallAsset({
     serialNumber: "ABC",
@@ -224,7 +251,10 @@ test("admin and read-only agent keys keep their limits", async () => {
     const auth = { authorization: `Bearer ${token}` };
     const dashboard = await request(app, "GET", "/api/dashboard", { json: true, headers: auth });
     assert.equal(dashboard.status, 200);
-    assert.equal(dashboard.body.totals.deviceCount, 2);
+    assert.equal(dashboard.body.totals, undefined);
+    assert.equal(dashboard.body.rows[0].name, "All Tenants");
+    assert.equal(dashboard.body.rows[0].deviceCount, undefined);
+    assert.equal(dashboard.body.rows[0].licenseCount, undefined);
     assert.equal(dashboard.body.assets[0].deviceName, "Contoso-DC");
     const tenants = await request(app, "GET", "/api/tenants", { json: true, headers: auth });
     assert.equal(tenants.body.tenants[0].name, "Contoso");
@@ -313,6 +343,156 @@ test("admin and read-only agent keys keep their limits", async () => {
       });
       assert.equal(attempt.status, 403);
     }
+  } finally {
+    await stopApp(app, dir);
+  }
+});
+
+test("ninjaone server fields are saved on the sync snapshot and shown without a live call", async () => {
+  const soon = utcDay(1);
+  const far = utcDay(24);
+  const fetchImpl = mockFetch(async (call) => {
+    assert.notEqual(call.method, "PUT");
+    assert.notEqual(call.method, "PATCH");
+    assert.notEqual(call.method, "DELETE");
+    assert.doesNotMatch(call.url, /warrant/i);
+    if (call.method === "POST") {
+      assert.equal(new URL(call.url).pathname, "/ws/oauth/token");
+      return { body: { access_token: "ninja-token" } };
+    }
+    assert.equal(call.method, "GET");
+    const pathname = new URL(call.url).pathname;
+    if (pathname === "/v2/organizations") return { body: [{ id: 7, name: "Contoso" }] };
+    if (pathname === "/v2/devices-detailed") {
+      return {
+        body: [
+          {
+            id: 10,
+            organizationId: 7,
+            nodeClass: "WINDOWS_WORKSTATION",
+            displayName: "Front-Desk",
+            os: { name: "Windows 11", buildNumber: "22631", releaseId: "23H2" },
+            system: { manufacturer: "Dell", model: "OptiPlex" },
+            expiration: soon,
+          },
+          {
+            id: 11,
+            organizationId: 7,
+            nodeClass: "WINDOWS_SERVER",
+            displayName: "Full-DC",
+            os: { name: "Windows Server 2022", buildNumber: "20348", releaseId: "21H2" },
+            system: { manufacturer: "Dell Inc.", model: "PowerEdge R740" },
+            expiration: soon,
+          },
+          {
+            id: 12,
+            organizationId: 7,
+            nodeClass: "WINDOWS_SERVER",
+            displayName: "Thin-DC",
+            osName: "Windows Server 2019",
+            expiration: soon,
+          },
+          {
+            organizationId: 7,
+            nodeClass: "WINDOWS_SERVER",
+            displayName: "Bare-Host",
+            expiration: soon,
+          },
+          {
+            id: 14,
+            organizationId: 7,
+            nodeClass: "WINDOWS_SERVER",
+            displayName: "Later-Host",
+            os: { name: "Windows Server 2022", buildNumber: "20348", releaseId: "21H2" },
+            system: { manufacturer: "Lenovo", model: "ThinkSystem" },
+            expiration: far,
+          },
+        ],
+      };
+    }
+    if (pathname === "/v2/device/12") {
+      return {
+        body: {
+          os: { buildNumber: "17763", releaseId: "1809" },
+          system: { manufacturer: "HPE", model: "ProLiant DL380" },
+        },
+      };
+    }
+    throw new Error(`Unexpected ${call.method} ${call.url}`);
+  });
+  const { app, dir } = await makeApp({
+    scheduleIntervalMs: 24 * 60 * 60 * 1000,
+    fetchImpl,
+  });
+  try {
+    const cookie = await signIn(app, "ada", "local-admin-pass");
+    const csrf = csrfFrom((await request(app, "GET", "/", { cookie })).text);
+    saveSourceCredentials(app.configDir, {
+      ninjaone: { baseUrl: "https://app.ninjarmm.com", clientId: "id", clientSecret: "secret" },
+    });
+    await request(app, "POST", "/admin/tenants", { cookie, body: { _csrf: csrf, display_name: "Contoso" } });
+    const tenantId = app.db.listTenants()[0].id;
+    await request(app, "POST", "/admin/mappings", {
+      cookie,
+      body: { _csrf: csrf, tenant_id: String(tenantId), ninjaone__external_id: "7", ninjaone__external_name: "Contoso" },
+    });
+    const sync = await request(app, "POST", "/api/sync", { cookie, json: true, body: { _csrf: csrf } });
+    assert.equal(sync.body.results.find((result) => result.source === "ninjaone").ok, true);
+    const detailPaths = fetchImpl.calls.map((call) => new URL(call.url).pathname);
+    assert.deepEqual(detailPaths.filter((pathname) => pathname.startsWith("/v2/device/")), ["/v2/device/12"]);
+    assert.equal(fetchImpl.calls.filter((call) => call.method === "POST").length, 1);
+    const callsAfterSync = fetchImpl.calls.length;
+
+    const stored = app.db.listSnapshots().find((row) => row.source === "ninjaone");
+    const saved = Object.fromEntries(stored.detail.assets.map((asset) => [asset.name, asset]));
+    assert.equal(saved["Front-Desk"], undefined);
+    assert.equal(saved["Full-DC"].osFirmware, "Windows Server 2022 · release 21H2 · build 20348");
+    assert.equal(saved["Full-DC"].manufacturer, "Dell Inc.");
+    assert.equal(saved["Full-DC"].model, "PowerEdge R740");
+    assert.equal(saved["Thin-DC"].osFirmware, "Windows Server 2019 · release 1809 · build 17763");
+    assert.equal(saved["Thin-DC"].manufacturer, "HPE");
+    assert.equal(saved["Thin-DC"].model, "ProLiant DL380");
+    assert.equal(saved["Bare-Host"].osFirmware, null);
+    assert.equal(saved["Bare-Host"].manufacturer, null);
+    assert.equal(saved["Bare-Host"].model, null);
+    const table = Object.fromEntries(app.db.listAssets().map((asset) => [asset.name, asset]));
+    assert.equal(table["Full-DC"].manufacturer, "Dell Inc.");
+    assert.equal(table["Full-DC"].model, "PowerEdge R740");
+    assert.equal(table["Thin-DC"].os_firmware, "Windows Server 2019 · release 1809 · build 17763");
+
+    const all = await request(app, "GET", "/", { cookie });
+    assert.equal(fetchImpl.calls.length, callsAfterSync);
+    assert.match(all.text, /<th>Manufacturer<\/th>/);
+    assert.match(all.text, /<th>Model<\/th>/);
+    assert.doesNotMatch(all.text, /<th>Devices<\/th>/);
+    assert.doesNotMatch(all.text, /<th>Licenses<\/th>/);
+    assert.match(all.text, /scope="row">All Tenants</);
+    assert.doesNotMatch(all.text, /scope="row">Contoso</);
+    assert.match(all.text, /Full-DC/);
+    assert.match(all.text, /Windows Server 2022 · release 21H2 · build 20348/);
+    assert.match(all.text, /Dell Inc\./);
+    assert.match(all.text, /PowerEdge R740/);
+    assert.match(all.text, /Thin-DC/);
+    assert.match(all.text, /HPE/);
+    assert.match(all.text, /ProLiant DL380/);
+    assert.match(all.text, /Bare-Host/);
+    assert.match(all.text, /Unknown/);
+    assert.doesNotMatch(all.text, /Front-Desk/);
+    assert.doesNotMatch(all.text, /Later-Host/);
+    assert.doesNotMatch(all.text, /OptiPlex/);
+
+    const one = await request(app, "GET", `/?tenant=${tenantId}`, { cookie });
+    assert.equal(fetchImpl.calls.length, callsAfterSync);
+    assert.match(one.text, /scope="row">Contoso</);
+    assert.doesNotMatch(one.text, /All Tenants/);
+    assert.doesNotMatch(one.text, /<th>Devices<\/th>/);
+    assert.doesNotMatch(one.text, /<th>Licenses<\/th>/);
+    assert.match(one.text, /Later-Host/);
+    assert.match(one.text, /ThinkSystem/);
+    assert.match(one.text, /Bare-Host/);
+    assert.doesNotMatch(one.text, /Front-Desk/);
+    const bareRow = one.text.slice(one.text.indexOf("Bare-Host"), one.text.indexOf("</tr>", one.text.indexOf("Bare-Host")));
+    assert.match(bareRow, /Unknown/);
   } finally {
     await stopApp(app, dir);
   }

@@ -114,14 +114,88 @@ export function ninjaAsset(device) {
   const name = firstText(device, ["displayName", "systemName", "dnsName", "name"]) || "Server";
   const deviceId = firstText(device, ["id", "uid"]) || name;
   const dates = datesFrom(device);
+  const hardware = hardwareFrom(device);
   return {
     kind,
     deviceId,
     name,
-    osFirmware: platformFrom(device),
+    osFirmware: kind === "server" ? serverOsFrom(device) : platformFrom(device),
+    manufacturer: hardware.manufacturer,
+    model: hardware.model,
     renewalDate: dates.renewal,
     endOfLifeDate: dates.eol,
   };
+}
+
+function osRecord(device) {
+  const os = device?.os;
+  if (os && typeof os === "object" && !Array.isArray(os)) return os;
+  return {};
+}
+
+function clean(value) {
+  if (value == null) return "";
+  const text = String(value).trim();
+  if (!text || text === "0") return "";
+  return text;
+}
+
+export function serverOsParts(device) {
+  const os = osRecord(device);
+  const name = clean(os.name)
+    || clean(typeof device?.os === "string" ? device.os : "")
+    || firstText(device, ["osName", "operatingSystem", "operatingSystemName"]);
+  const version = clean(os.version) || firstText(device, ["osVersion", "operatingSystemVersion"]);
+  const build = clean(os.buildNumber) || clean(os.build) || firstText(device, ["buildNumber", "osBuild", "osBuildNumber"]);
+  const release = clean(os.releaseId) || clean(os.releaseID) || firstText(device, ["releaseId", "releaseID", "osReleaseId"]);
+  return {
+    name: clean(name),
+    version: clean(version),
+    build: clean(build),
+    release: clean(release),
+  };
+}
+
+export function formatServerOs(parts) {
+  const name = clean(parts?.name);
+  const version = clean(parts?.version);
+  const release = clean(parts?.release);
+  const build = clean(parts?.build);
+  const head = name && version && !name.toLowerCase().includes(version.toLowerCase())
+    ? `${name} ${version}`
+    : (name || version);
+  const pieces = [];
+  if (head) pieces.push(head);
+  if (release && !head.toLowerCase().includes(release.toLowerCase())) pieces.push(`release ${release}`);
+  if (build) pieces.push(`build ${build}`);
+  return pieces.length ? pieces.join(" · ") : null;
+}
+
+export function serverOsFrom(device) {
+  if (!device || typeof device !== "object") return null;
+  return formatServerOs(serverOsParts(device));
+}
+
+export function hardwareFrom(record) {
+  if (!record || typeof record !== "object") return { manufacturer: null, model: null };
+  const system = record.system && typeof record.system === "object" && !Array.isArray(record.system)
+    ? record.system
+    : {};
+  const manufacturer = clean(firstText(system, ["manufacturer"]))
+    || clean(firstText(record, ["manufacturer", "systemManufacturer"]));
+  const model = clean(firstText(system, ["model"]))
+    || clean(firstText(record, ["model", "systemModel"]));
+  return {
+    manufacturer: manufacturer || null,
+    model: model || null,
+  };
+}
+
+export function ninjaServerNeedsDetail(device) {
+  if (ninjaKind(device?.nodeClass ?? device?.node_class) !== "server") return false;
+  const parts = serverOsParts(device);
+  const hardware = hardwareFrom(device);
+  return !parts.build || !parts.release || !hardware.manufacturer || !hardware.model;
 }
 
 export function sonicWallAsset(device) {
@@ -130,11 +204,14 @@ export function sonicWallAsset(device) {
   const deviceId = firstText(device, ["serialNumber", "serial", "id", "deviceId"]) || name;
   if (!deviceId) return null;
   const dates = datesFrom(device);
+  const hardware = hardwareFrom(device);
   return {
     kind: "firewall",
     deviceId,
     name: name || deviceId,
     osFirmware: platformFrom(device),
+    manufacturer: hardware.manufacturer,
+    model: hardware.model,
     renewalDate: dates.renewal,
     endOfLifeDate: dates.eol,
   };

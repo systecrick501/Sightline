@@ -105,6 +105,8 @@ test("NinjaOne requests only the monitoring scope and GET device lists", async (
   assert.doesNotMatch(fetchImpl.calls[0].body, /management|control/i);
   assert.equal(fetchImpl.calls.filter((call) => call.method !== "GET" && call.method !== "POST").length, 0);
   assert.ok(fetchImpl.calls.slice(1).every((call) => call.method === "GET"));
+  assert.ok(fetchImpl.calls.some((call) => call.method === "GET" && new URL(call.url).pathname === "/v2/devices-detailed"));
+  assert.equal(fetchImpl.calls.some((call) => /\/v2\/device\/[^/]+$/.test(new URL(call.url).pathname)), false);
   assert.equal(result.customers[0].deviceCount, 2);
   assert.equal(JSON.stringify(fetchImpl.calls).includes("HALO-SECRET-SENTINEL"), false);
   const refused = new NinjaOneClient({

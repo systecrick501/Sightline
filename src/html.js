@@ -90,6 +90,7 @@ function layout({ title, user, body, notice, error }) {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="sightline-version" content="${escapeHtml(version)}">
   <title>${escapeHtml(title)} · Sightline</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
   <script src="/refresh.js" defer></script>
 </head>
@@ -157,13 +158,9 @@ function sourceCards(sources, timeZone) {
     </article>`).join("")}</section>`;
 }
 
-function serviceCell(cell) {
-  const metric = cell.licenseCount != null
-    ? `${cell.licenseCount} seats`
-    : cell.deviceCount != null
-      ? `${cell.deviceCount} devices`
-      : "";
-  return `<td><span class="pill ${escapeHtml(cell.state)}">${escapeHtml(cell.label)}</span>${metric && cell.state !== "unmapped" && cell.state !== "empty" ? `<span class="count">${escapeHtml(metric)}</span>` : ""}${cell.detail ? `<span class="count">${escapeHtml(cell.detail)}</span>` : ""}</td>`;
+function serviceCell(cell, lines = []) {
+  const names = lines.length ? licenseDetails(lines) : "";
+  return `<td><span class="pill ${escapeHtml(cell.state)}">${escapeHtml(cell.label)}</span>${cell.detail ? `<span class="count">${escapeHtml(cell.detail)}</span>` : ""}${names}</td>`;
 }
 
 function shownOrUnknown(value) {
@@ -175,12 +172,14 @@ function infrastructureSection(dashboard) {
     <td>${escapeHtml(asset.tenantName)}</td>
     <td>${escapeHtml(asset.deviceName)}</td>
     <td>${shownOrUnknown(asset.osFirmware)}</td>
+    <td>${shownOrUnknown(asset.manufacturer)}</td>
+    <td>${shownOrUnknown(asset.model)}</td>
     <td>${shownOrUnknown(asset.expiration)}</td>
   </tr>`).join("");
   const limited = dashboard.tenantId == null;
   const table = dashboard.assets.length
     ? `<div class="panel scroll"><table>
-        <thead><tr><th>Tenant</th><th>Device</th><th>OS or firmware</th><th>Expiration</th></tr></thead>
+        <thead><tr><th>Tenant</th><th>Device</th><th>OS or firmware</th><th>Manufacturer</th><th>Model</th><th>Expiration</th></tr></thead>
         <tbody>${rows}</tbody>
       </table></div>`
     : limited
@@ -190,7 +189,7 @@ function infrastructureSection(dashboard) {
     <h2>Critical infrastructure</h2>
     <p class="lede">${limited
       ? "All tenants shows servers and firewalls that are expired or expire within 6 months. Choose one tenant to see its full list."
-      : "This tenant's servers and firewalls, including dates that are further out."} Microsoft 365, Huntress, and Avanan do not return servers, firewalls, operating system, firmware, or expiration dates. NinjaOne and SonicWall show OS or firmware and an expiration date only when that device list already includes the field. Otherwise the cell is Unknown.</p>
+      : "This tenant's servers and firewalls, including dates that are further out."} A NinjaOne server OS includes the version, build number, and release ID when that sync saved them, plus manufacturer and model. A missing field stays Unknown. Microsoft 365, Huntress, and Avanan do not return servers or firewalls.</p>
     ${table}
   </section>`;
 }
@@ -210,23 +209,14 @@ export function dashboardPage({ user, dashboard, timeZone, notice }) {
   const table = dashboard.empty
     ? `<div class="panel empty-state"><h2>No customers yet</h2><p>An admin can add a tenant and map it to Microsoft 365, NinjaOne, Huntress, Avanan, SonicWall, and HaloPSA.</p></div>`
     : `<div id="customers" class="panel scroll"><table>
-        <thead><tr><th>Customer</th>${dashboard.sources.map((source) => `<th>${escapeHtml(source.label)}</th>`).join("")}<th>Devices</th><th>Licenses</th><th>Last sync</th></tr></thead>
+        <thead><tr><th>Customer</th>${dashboard.sources.map((source) => `<th>${escapeHtml(source.label)}</th>`).join("")}<th>Last sync</th></tr></thead>
         <tbody>
           ${dashboard.rows.map((row) => `<tr>
             <th scope="row">${escapeHtml(row.name)}</th>
-            ${dashboard.sources.map((source) => serviceCell(row.services[source.source])).join("")}
-            <td>${row.deviceCount}</td>
-            <td>${row.licenseCount}${licenseDetails(row)}</td>
+            ${dashboard.sources.map((source) => serviceCell(row.services[source.source], (row.licenseLines || []).filter((line) => line.source === source.source))).join("")}
             <td><time datetime="${escapeHtml(row.lastSyncAt)}">${escapeHtml(formatTime(row.lastSyncAt, timeZone))}</time></td>
           </tr>`).join("")}
         </tbody>
-        ${dashboard.tenantId == null ? `<tfoot><tr class="totals">
-            <th scope="row">All Tenants</th>
-            ${dashboard.sources.map(() => "<td></td>").join("")}
-            <td>${dashboard.totals.deviceCount}</td>
-            <td>${dashboard.totals.licenseCount}</td>
-            <td></td>
-          </tr></tfoot>` : ""}
       </table></div>`;
   const unmapped = dashboard.unmapped.length
     ? `<p class="muted">${dashboard.unmapped.length} source record${dashboard.unmapped.length === 1 ? " is" : "s are"} not mapped to a customer.</p>`
@@ -235,8 +225,8 @@ export function dashboardPage({ user, dashboard, timeZone, notice }) {
     ? `<form method="post" action="/api/sync"><input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}"><button type="submit">Sync now</button></form>`
     : "";
   const lede = dashboard.tenantId == null
-    ? "Every customer and device across the company, including servers and firewalls. Choose one tenant to hide the others."
-    : `Services, counts, and infrastructure for ${escapeHtml(dashboard.tenantName)}.`;
+    ? "One combined row for every customer. Choose a tenant to open that customer, including its servers and firewalls."
+    : `Services and infrastructure for ${escapeHtml(dashboard.tenantName)}.`;
   return layout({
     title: "Dashboard",
     user,
@@ -253,9 +243,8 @@ export function dashboardPage({ user, dashboard, timeZone, notice }) {
   });
 }
 
-function licenseDetails(row) {
-  if (!row.licenseLines?.length) return "";
-  const items = row.licenseLines.map((line) => {
+function licenseDetails(lines) {
+  const items = lines.map((line) => {
     const extra = line.enabled != null ? ` (${line.count} consumed / ${line.enabled} enabled)` : ` (${line.count})`;
     return `<li>${escapeHtml(line.label)}: ${escapeHtml(line.name)}${escapeHtml(extra)}</li>`;
   }).join("");
