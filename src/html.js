@@ -11,6 +11,7 @@ const NOTICES = {
   "tenant-deleted": "Customer removed.",
   "tenant-mapped": "Mapped that source record to the customer.",
   "password-changed": "Password updated.",
+  "role-changed": "Role updated.",
   "halo-sent": "Halo importer sent the update.",
 };
 
@@ -45,19 +46,40 @@ export function usePageVersion(provider) {
   versionProvider = typeof provider === "function" ? provider : () => String(provider ?? "");
 }
 
+function roleLabel(role) {
+  if (role === "admin") return "Admin";
+  if (role === "operator") return "Operator";
+  return "View only";
+}
+
+function roleOptions(selected) {
+  return [["viewer", "View only"], ["operator", "Operator"], ["admin", "Admin"]]
+    .map(([value, label]) => `<option value="${value}"${selected === value ? " selected" : ""}>${label}</option>`)
+    .join("");
+}
+
 function layout({ title, user, body, notice, error }) {
   const version = versionProvider();
+  const links = ["<a href=\"/\">Dashboard</a>", "<a href=\"/infrastructure\">Infrastructure</a>"];
+  const staff = user?.role === "admin" || user?.role === "operator";
+  if (staff) links.push("<a href=\"/admin/users\">Users</a>");
+  if (user?.role === "admin") links.push("<a href=\"/admin/credentials\">Credentials</a>");
+  if (staff) links.push("<a href=\"/admin/mappings\">Tenants</a>");
+  if (user?.role === "admin") links.push("<a href=\"/admin/halo\">Halo importer</a>");
+  if (staff) links.push("<a href=\"/admin/sync\">Sync</a>");
   const nav = user
     ? `<nav>
-        <a href="/">Dashboard</a>
-        <a href="/infrastructure">Infrastructure</a>
-        <a href="/account/password">Password</a>
-        ${user.role === "admin" ? `<a href="/admin/users">Users</a><a href="/admin/credentials">Credentials</a><a href="/admin/mappings">Tenants</a><a href="/admin/halo">Halo importer</a><a href="/admin/sync">Sync</a>` : ""}
-        <span class="who">${escapeHtml(user.username)} <span class="role">${user.role === "admin" ? "Admin" : "View only"}</span></span>
-        <form class="inline" method="post" action="/logout">
-          <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
-          <button class="linkish" type="submit">Sign out</button>
-        </form>
+        ${links.join("")}
+        <details class="user-menu">
+          <summary>${escapeHtml(user.username)} <span class="role">${roleLabel(user.role)}</span></summary>
+          <div class="menu">
+            <a href="/account">Account</a>
+            <form method="post" action="/logout">
+              <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
+              <button class="linkish" type="submit">Sign out</button>
+            </form>
+          </div>
+        </details>
       </nav>`
     : "";
   return `<!DOCTYPE html>
@@ -115,12 +137,13 @@ export function loginPage({ error } = {}) {
   });
 }
 
-export function forbiddenPage(user) {
+export function forbiddenPage(user, message = "View-only users cannot change settings.") {
+  const heading = user?.role === "operator" ? "Not allowed" : "Dashboard only";
   return layout({
     title: "Not allowed",
     user,
-    error: "View-only users cannot change settings.",
-    body: `<h1>Dashboard only</h1><p><a href="/">Back to the dashboard</a></p>`,
+    error: message,
+    body: `<h1>${escapeHtml(heading)}</h1><p><a href="/">Back to the dashboard</a></p>`,
   });
 }
 
@@ -161,7 +184,7 @@ export function dashboardPage({ user, dashboard, timeZone, notice }) {
   const unmapped = dashboard.unmapped.length
     ? `<p class="muted">${dashboard.unmapped.length} source record${dashboard.unmapped.length === 1 ? " is" : "s are"} not mapped to a customer.</p>`
     : "";
-  const sync = user.role === "admin"
+  const sync = user.role === "admin" || user.role === "operator"
     ? `<form method="post" action="/api/sync"><input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}"><button type="submit">Sync now</button></form>`
     : "";
   return layout({
@@ -188,33 +211,58 @@ function licenseDetails(row) {
 }
 
 export function usersPage({ user, users, error, notice }) {
-  const rows = users.map((account) => `<tr>
-    <td>${escapeHtml(account.username)}</td>
-    <td>${account.role === "admin" ? "Admin" : "View only"}</td>
-    <td><form method="post" action="/admin/users/${account.id}/password">
-      <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
-      <input class="compact" type="password" name="password" minlength="12" required autocomplete="new-password" placeholder="New password">
-      <button type="submit">Set password</button>
-    </form></td>
-    <td>${account.id === user.user_id ? "Signed in" : `<form method="post" action="/admin/users/${account.id}/delete"><input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}"><button class="secondary" type="submit">Delete</button></form>`}</td>
-  </tr>`).join("");
+  const manage = user.role === "admin";
+  const rows = users.map((account) => {
+    const roleCell = manage
+      ? `<form method="post" action="/admin/users/${account.id}/role">
+          <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
+          <select class="compact" name="role">${roleOptions(account.role)}</select>
+          <button type="submit">Save role</button>
+        </form>`
+      : escapeHtml(roleLabel(account.role));
+    const passwordCell = manage
+      ? `<td><form method="post" action="/admin/users/${account.id}/password">
+          <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
+          <input class="compact" type="password" name="password" minlength="12" required autocomplete="new-password" placeholder="New password">
+          <button type="submit">Set password</button>
+        </form></td>`
+      : "";
+    const actionCell = manage
+      ? `<td>${account.id === user.user_id ? "Signed in" : `<form method="post" action="/admin/users/${account.id}/delete"><input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}"><button class="secondary" type="submit">Delete</button></form>`}</td>`
+      : "";
+    return `<tr>
+      <td>${escapeHtml(account.username)}</td>
+      <td>${roleCell}</td>
+      ${passwordCell}
+      ${actionCell}
+    </tr>`;
+  }).join("");
+  const create = manage
+    ? `<form method="post" action="/admin/users" class="panel">
+        <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
+        <div class="grid">
+          <div><label for="username">Username</label><input id="username" name="username" required></div>
+          <div><label for="password">Password</label><input id="password" name="password" type="password" minlength="12" required></div>
+          <div><label for="role">Role</label><select id="role" name="role">${roleOptions("viewer")}</select></div>
+        </div>
+        <div class="actions"><button type="submit">Create user</button></div>
+      </form>`
+    : "";
+  const lede = manage
+    ? "Admins manage users, credentials, tenant mappings, and the Halo importer. Change a user's role here, including Operator. A new password replaces the saved one. Stored passwords are never shown."
+    : "Every account is listed here. This page does not create users or change roles or passwords. Change your own password from Account.";
+  const head = manage
+    ? "<th>Username</th><th>Role</th><th>Password</th><th></th>"
+    : "<th>Username</th><th>Role</th>";
   return layout({
     title: "Users",
     user,
     error,
     notice,
     body: `<h1>Users</h1>
-      <p class="lede">Admins manage users, credentials, tenant mappings, and the Halo importer. A new password replaces the saved one. Stored passwords are never shown. View-only users can open the dashboard, critical infrastructure, and their own password.</p>
-      <form method="post" action="/admin/users" class="panel">
-        <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
-        <div class="grid">
-          <div><label for="username">Username</label><input id="username" name="username" required></div>
-          <div><label for="password">Password</label><input id="password" name="password" type="password" minlength="12" required></div>
-          <div><label for="role">Role</label><select id="role" name="role"><option value="viewer">View only</option><option value="admin">Admin</option></select></div>
-        </div>
-        <div class="actions"><button type="submit">Create user</button></div>
-      </form>
-      <div class="panel scroll"><table><thead><tr><th>Username</th><th>Role</th><th>Password</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`,
+      <p class="lede">${lede}</p>
+      ${create}
+      <div class="panel scroll"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`,
   });
 }
 
@@ -375,14 +423,16 @@ export function syncPage({ user, dashboard, hour, minute, timeZone, error, notic
     notice,
     body: `<h1>Sync</h1>
       <p class="lede">The app checks once a minute and runs one sync each local day after the time below. Sync now runs immediately and does not cancel the next scheduled run.</p>
-      <form method="post" action="/admin/sync" class="panel">
+      ${user.role === "admin"
+        ? `<form method="post" action="/admin/sync" class="panel">
         <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
         <div class="grid">
           <div><label for="daily_hour">Hour (0-23)</label><input id="daily_hour" name="daily_hour" inputmode="numeric" value="${escapeHtml(hour)}"></div>
           <div><label for="daily_minute">Minute (0-59)</label><input id="daily_minute" name="daily_minute" inputmode="numeric" value="${escapeHtml(minute)}"></div>
         </div>
         <div class="actions"><button type="submit">Save schedule</button></div>
-      </form>
+      </form>`
+        : `<p>Daily sync runs at ${escapeHtml(String(hour).padStart(2, "0"))}:${escapeHtml(String(minute).padStart(2, "0"))}. An admin sets that time.</p>`}
       <form method="post" action="/api/sync"><input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}"><button type="submit">Sync now</button></form>
       <div class="panel scroll"><table>
         <thead><tr><th>Source</th><th>Last success</th><th>Last error</th><th>Error</th><th>Last trigger</th></tr></thead>
@@ -391,14 +441,14 @@ export function syncPage({ user, dashboard, hour, minute, timeZone, error, notic
   });
 }
 
-export function accountPasswordPage({ user, error, notice }) {
+export function accountPage({ user, error, notice }) {
   return layout({
-    title: "Password",
+    title: "Account",
     user,
     error,
     notice,
-    body: `<h1>Change password</h1>
-      <p class="lede">Set a new password of at least 12 characters for ${escapeHtml(user.username)}. The saved password is never shown.</p>
+    body: `<h1>Account</h1>
+      <p class="lede">${escapeHtml(user.username)} · ${roleLabel(user.role)}. Set a new password of at least 12 characters. The saved password is never shown.</p>
       <form method="post" action="/account/password" class="panel">
         <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
         <label for="password">New password</label>

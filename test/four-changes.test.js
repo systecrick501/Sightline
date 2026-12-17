@@ -102,7 +102,7 @@ test("an admin can set a password and a view-only user can change only their own
     });
     assert.equal(own.status, 200);
     assert.equal(JSON.stringify(own.body).includes("vera-chosen-pass"), false);
-    const page = await request(app, "GET", "/account/password", { cookie: viewer });
+    const page = await request(app, "GET", "/account", { cookie: viewer });
     assert.equal(page.status, 200);
     assert.match(page.text, /Change password/);
     assert.equal(page.text.includes("scrypt$"), false);

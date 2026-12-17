@@ -43,7 +43,34 @@ header.top {
 nav { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 nav a { color: #d5e4f2; text-decoration: none; font-size: 0.92rem; }
 nav a:hover { color: white; }
-.who { color: #d5e4f2; font-size: 0.85rem; }
+.user-menu { position: relative; }
+.user-menu summary {
+  color: #d5e4f2;
+  cursor: pointer;
+  font-size: 0.85rem;
+  list-style: none;
+}
+.user-menu summary::-webkit-details-marker { display: none; }
+.user-menu .menu {
+  position: absolute;
+  right: 0;
+  margin-top: 8px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  min-width: 180px;
+  padding: 8px;
+  z-index: 2;
+  box-shadow: var(--shadow);
+}
+.user-menu .menu a,
+.user-menu .menu button.linkish {
+  color: var(--navy);
+  display: block;
+  width: 100%;
+  padding: 8px;
+  text-align: left;
+}
 button, .button {
   background: var(--accent);
   color: var(--accent-ink);
@@ -143,7 +170,7 @@ pre.payload {
 form.inline { display: inline; }
 .check { display: flex; gap: 8px; align-items: center; }
 .check input { width: auto; }
-input.compact { max-width: 220px; display: inline-block; width: auto; margin-right: 8px; }
+input.compact, select.compact { max-width: 220px; display: inline-block; width: auto; margin-right: 8px; }
 td form { margin: 4px 0; }
 ul.pulled { list-style: none; padding: 0; }
 ul.pulled li { border-top: 1px solid var(--line); padding: 12px 0; }

@@ -95,7 +95,7 @@ Open `http://127.0.0.1:3847`. A direct Node start binds `127.0.0.1` unless you s
 
 ### First-run admin
 
-Sightline does not ship with a password. The database starts with no users. The first visit opens a setup form where you choose the admin username and password (at least 12 characters). After that account exists, setup is closed. Create view-only users from **Users** after you sign in.
+Sightline does not ship with a password. The database starts with no users. The first visit opens a setup form where you choose the admin username and password (at least 12 characters). After that account exists, setup is closed. Create other users from **Users** after you sign in. Each person changes their own password from **Account** in the user menu.
 
 Optional environment variables:
 
@@ -108,8 +108,9 @@ Optional environment variables:
 
 ## Roles
 
-- **Admin** manages users, API credentials, tenant mappings, the daily sync schedule, and the Halo importer.
-- **View only** can open the dashboard and nothing else. Settings, sync, and Halo actions return "View-only users cannot change settings."
+- **Admin** manages users, API credentials, tenant mappings, the daily sync schedule, and the Halo importer. An admin can change another user's role, including Operator, and can set another user's password. Stored passwords are never shown.
+- **Operator** can change tenant mappings and run Sync now. An operator can open the user list and see every account, and cannot create, delete, or change a role or password from that page. An operator cannot change credentials, Halo settings, or the sync schedule. Their own password is changed on the account page.
+- **View only** can open the dashboard, critical infrastructure, and their own account page. Settings, sync, and Halo actions return "View-only users cannot change settings."
 
 ## Credential field names
 

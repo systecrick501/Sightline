@@ -18,7 +18,7 @@ import { buildDashboard } from "./dashboard.js";
 import { runHaloImport } from "./halo/importer.js";
 import { assertHttpsUrl } from "./hosts.js";
 import {
-  accountPasswordPage,
+  accountPage,
   credentialsPage,
   dashboardPage,
   forbiddenPage,
@@ -107,6 +107,25 @@ async function readBody(req) {
     }
   }
   return Object.fromEntries(new URLSearchParams(raw));
+}
+
+const ROLES = new Set(["admin", "operator", "viewer"]);
+
+function acceptedRole(value) {
+  return ROLES.has(value) ? value : "";
+}
+
+function operatorMay(method, pathname) {
+  if (method === "GET") {
+    return pathname === "/admin/users" || pathname === "/admin/mappings" || pathname === "/admin/sync";
+  }
+  if (method !== "POST") return false;
+  return pathname === "/admin/mappings"
+    || pathname === "/admin/tenants"
+    || pathname === "/admin/unmapped/map"
+    || pathname === "/admin/unmapped/create"
+    || pathname === "/api/sync"
+    || /^\/admin\/tenants\/\d+\/delete$/.test(pathname);
 }
 
 function wantsJson(req) {
@@ -344,17 +363,21 @@ export function createApp(options = {}) {
       }));
       return;
     }
-    if (pathname === "/account/password") {
-      if (req.method === "GET") {
-        sendHtml(res, 200, accountPasswordPage({ user, notice }));
+    if (pathname === "/account" || pathname === "/account/password") {
+      if (req.method === "GET" && pathname === "/account/password") {
+        redirect(res, `/account${url.search}`);
         return;
       }
-      if (req.method === "POST") {
+      if (req.method === "GET" && pathname === "/account") {
+        sendHtml(res, 200, accountPage({ user, notice }));
+        return;
+      }
+      if (req.method === "POST" && pathname === "/account/password") {
         assertCsrf(user, body, req);
         const passwordError = validatePassword(body.password);
         if (passwordError) {
           if (wantsJson(req)) throw new HttpError(400, passwordError);
-          sendHtml(res, 400, accountPasswordPage({ user, error: passwordError }));
+          sendHtml(res, 400, accountPage({ user, error: passwordError }));
           return;
         }
         db.updateUser(user.user_id, { passwordHash: hashPassword(body.password) });
@@ -362,17 +385,21 @@ export function createApp(options = {}) {
           sendJson(res, 200, { ok: true });
           return;
         }
-        redirect(res, "/account/password?notice=password-changed");
+        redirect(res, "/account?notice=password-changed");
         return;
       }
     }
 
     if (pathname.startsWith("/admin") || pathname.startsWith("/api/")) {
-      if (user.role !== "admin") {
+      const allowed = user.role === "admin" || (user.role === "operator" && operatorMay(req.method, pathname));
+      if (!allowed) {
+        const message = user.role === "operator"
+          ? "Operators cannot change that setting."
+          : "View-only users cannot change settings.";
         if (wantsJson(req) || req.method !== "GET") {
-          throw new HttpError(403, "View-only users cannot change settings.");
+          throw new HttpError(403, message);
         }
-        sendHtml(res, 403, forbiddenPage(user));
+        sendHtml(res, 403, forbiddenPage(user, message));
         return;
       }
       if (req.method === "POST") assertCsrf(user, body, req);
@@ -385,8 +412,8 @@ export function createApp(options = {}) {
     if (req.method === "POST" && pathname === "/admin/users") {
       const usernameError = validateUsername(body.username);
       const passwordError = validatePassword(body.password);
-      const role = body.role === "admin" ? "admin" : body.role === "viewer" ? "viewer" : "";
-      const message = usernameError || passwordError || (role ? "" : "Role must be admin or viewer.");
+      const role = acceptedRole(body.role);
+      const message = usernameError || passwordError || (role ? "" : "Role must be admin, operator, or viewer.");
       if (message) throw new HttpError(400, message);
       try {
         db.createUser({
@@ -421,6 +448,24 @@ export function createApp(options = {}) {
         return;
       }
       redirect(res, "/admin/users?notice=user-deleted");
+      return;
+    }
+    const userRole = pathname.match(/^\/admin\/users\/(\d+)\/role$/);
+    if (req.method === "POST" && userRole) {
+      const id = Number(userRole[1]);
+      const account = db.getUserById(id);
+      if (!account) throw new HttpError(404, "User not found.");
+      const role = acceptedRole(body.role);
+      if (!role) throw new HttpError(400, "Role must be admin, operator, or viewer.");
+      if (account.role === "admin" && role !== "admin" && db.countAdmins() <= 1) {
+        throw new HttpError(400, "The last admin cannot change role.");
+      }
+      db.updateUser(id, { role });
+      if (wantsJson(req)) {
+        sendJson(res, 200, { ok: true, role });
+        return;
+      }
+      redirect(res, "/admin/users?notice=role-changed");
       return;
     }
     const userPassword = pathname.match(/^\/admin\/users\/(\d+)\/password$/);
