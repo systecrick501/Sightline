@@ -1,5 +1,5 @@
 import { expirationOf, expiresWithinSixMonths } from "./assets.js";
-import { COLLECT_SOURCES, LICENSE_SOURCES, SOURCE_LABELS } from "./constants.js";
+import { COLLECT_SOURCES, DEVICE_SOURCES, LICENSE_SOURCES, SOURCE_LABELS } from "./constants.js";
 
 export function sourceIsFailing(status) {
   if (!status?.last_error_at) return false;
@@ -39,7 +39,7 @@ export function buildDashboard(db, tenantId = null, now = new Date()) {
       const snapshot = snapshots.find((item) => item.tenant_id === tenant.id && item.source === source);
       const failing = sourceIsFailing(statusBySource[source]);
       const cell = cellState({ mapping, snapshot, failing });
-      services[source] = cell;
+      services[source] = { ...cell, ...storedCount(source, snapshot) };
       if (snapshot?.collected_at && snapshot.collected_at > lastSyncAt) lastSyncAt = snapshot.collected_at;
       if (snapshot && !snapshot.detail?.error && LICENSE_SOURCES.has(source)) {
         for (const license of snapshot.detail?.licenses || []) {
@@ -108,7 +108,8 @@ function combineTenantRows(tenantRows) {
   const services = {};
   let lastSyncAt = "";
   for (const source of COLLECT_SOURCES) {
-    services[source] = rollupService(tenantRows.map((row) => row.services[source]));
+    const cells = tenantRows.map((row) => row.services[source]);
+    services[source] = { ...rollupService(cells), ...summedCount(source, cells) };
   }
   for (const row of tenantRows) {
     if (row.lastSyncAt > lastSyncAt) lastSyncAt = row.lastSyncAt;
@@ -122,10 +123,29 @@ function combineTenantRows(tenantRows) {
   };
 }
 
+function storedCount(source, snapshot) {
+  if (!snapshot || snapshot.detail?.error) return {};
+  if (DEVICE_SOURCES.has(source) && snapshot.device_count != null) return { deviceCount: snapshot.device_count };
+  if (LICENSE_SOURCES.has(source) && snapshot.license_count != null) return { licenseCount: snapshot.license_count };
+  return {};
+}
+
+function summedCount(source, cells) {
+  const key = DEVICE_SOURCES.has(source) ? "deviceCount" : LICENSE_SOURCES.has(source) ? "licenseCount" : "";
+  if (!key) return {};
+  const counts = cells.map((cell) => cell?.[key]).filter((count) => count != null);
+  if (!counts.length) return {};
+  return { [key]: counts.reduce((sum, count) => sum + count, 0) };
+}
+
 function rollupService(cells) {
   const linked = cells.filter((cell) => cell && cell.state !== "unmapped");
   if (!linked.length) return { state: "unmapped", label: "Not mapped" };
-  return linked.reduce((worst, cell) => (
-    (SERVICE_RANK[cell.state] ?? 3) < (SERVICE_RANK[worst.state] ?? 3) ? cell : worst
+  const worst = linked.reduce((current, cell) => (
+    (SERVICE_RANK[cell.state] ?? 3) < (SERVICE_RANK[current.state] ?? 3) ? cell : current
   ));
+  const state = { state: worst.state, label: worst.label };
+  if (worst.detail) state.detail = worst.detail;
+  if (worst.on != null) state.on = worst.on;
+  return state;
 }

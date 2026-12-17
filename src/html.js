@@ -158,9 +158,21 @@ function sourceCards(sources, timeZone) {
     </article>`).join("")}</section>`;
 }
 
+function countLabel(count, singular, plural) {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+function serviceMetric(cell) {
+  if (!cell || cell.state === "unmapped") return "";
+  if (cell.licenseCount != null) return countLabel(cell.licenseCount, "license", "licenses");
+  if (cell.deviceCount != null) return countLabel(cell.deviceCount, "device", "devices");
+  return "";
+}
+
 function serviceCell(cell, lines = []) {
+  const metric = serviceMetric(cell);
   const names = lines.length ? licenseDetails(lines) : "";
-  return `<td><span class="pill ${escapeHtml(cell.state)}">${escapeHtml(cell.label)}</span>${cell.detail ? `<span class="count">${escapeHtml(cell.detail)}</span>` : ""}${names}</td>`;
+  return `<td><span class="pill ${escapeHtml(cell.state)}">${escapeHtml(cell.label)}</span>${metric ? `<span class="count">${escapeHtml(metric)}</span>` : ""}${cell.detail ? `<span class="count">${escapeHtml(cell.detail)}</span>` : ""}${names}</td>`;
 }
 
 function shownOrUnknown(value) {
@@ -225,8 +237,8 @@ export function dashboardPage({ user, dashboard, timeZone, notice }) {
     ? `<form method="post" action="/api/sync"><input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}"><button type="submit">Sync now</button></form>`
     : "";
   const lede = dashboard.tenantId == null
-    ? "One combined row for every customer. Choose a tenant to open that customer, including its servers and firewalls."
-    : `Services and infrastructure for ${escapeHtml(dashboard.tenantName)}.`;
+    ? "One combined row for every customer. Each product shows the synced device or license total across tenants. Choose a tenant to open that customer."
+    : `Services and infrastructure for ${escapeHtml(dashboard.tenantName)}. Each product shows this tenant's synced device or license total.`;
   return layout({
     title: "Dashboard",
     user,
