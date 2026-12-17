@@ -23,6 +23,8 @@ test("Docker image uses Node.js 22 and does not bake in secrets", () => {
   const ignore = fs.readFileSync(path.join(root, ".dockerignore"), "utf8");
   assert.match(ignore, /config\/credentials\.json/);
   assert.match(ignore, /config\/halo\.json/);
+  assert.match(ignore, /config\/tls\.key/);
+  assert.match(ignore, /config\/tls\.crt/);
   assert.match(ignore, /^data$/m);
 });
 

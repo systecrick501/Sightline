@@ -6,6 +6,8 @@ node_modules
 test
 config/credentials.json
 config/halo.json
+config/tls.crt
+config/tls.key
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal

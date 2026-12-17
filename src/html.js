@@ -64,10 +64,11 @@ function layout({ title, user, body, notice, error }) {
   const staff = user?.role === "admin" || user?.role === "operator";
   if (staff) links.push("<a href=\"/admin/users\">Users</a>");
   if (user?.role === "admin") links.push("<a href=\"/admin/credentials\">Credentials</a>");
+  if (user?.role === "admin") links.push("<a href=\"/admin/https\">HTTPS</a>");
   if (staff) links.push("<a href=\"/admin/mappings\">Tenants</a>");
   if (user?.role === "admin") links.push("<a href=\"/admin/halo\">Halo importer</a>");
   if (staff) links.push("<a href=\"/admin/sync\">Sync</a>");
-  if (user?.role === "admin") links.push("<a href=\"/admin/api-keys\">Agent keys</a>");
+  if (user?.role === "admin" || user?.role === "operator") links.push("<a href=\"/admin/api-keys\">Agent keys</a>");
   const nav = user
     ? `<nav>
         ${links.join("")}
@@ -512,6 +513,7 @@ export function accountPage({ user, error, notice }) {
 }
 
 export function apiKeysPage({ user, keys, revealed, error, notice }) {
+  const admin = user.role === "admin";
   const rows = keys.length
     ? keys.map((key) => `<tr>
         <td>${escapeHtml(key.name)}</td>
@@ -527,19 +529,25 @@ export function apiKeysPage({ user, keys, revealed, error, notice }) {
   const secret = revealed
     ? `<div class="panel"><h2>Copy this key now</h2><p>It will not be shown again. Sightline stores only a hash.</p><p><code>${escapeHtml(revealed)}</code></p><p class="muted">Send it as <code>Authorization: Bearer</code> followed by the key.</p></div>`
     : "";
+  const roleField = admin
+    ? `<div><label for="role">Role</label><select id="role" name="role"><option value="read-only">Read-only</option><option value="admin">Admin</option></select></div>`
+    : `<input type="hidden" name="role" value="read-only"><p>This key is read-only. Operators cannot create admin keys.</p>`;
+  const lede = admin
+    ? "An admin creates a key for an AI agent. Read-only keys can read the dashboard, tenants, and infrastructure. Admin keys can make the same Sightline changes an admin can, including the Halo importer. The secret is shown once."
+    : "An operator can create and revoke read-only keys. Admin keys are not listed and cannot be revoked here. The secret is shown once. Read-only keys can read the dashboard, tenants, and infrastructure, and cannot change Sightline.";
   return layout({
     title: "Agent keys",
     user,
     error,
     notice,
     body: `<h1>Agent keys</h1>
-      <p class="lede">An admin creates a key for an AI agent. Read-only keys can read the dashboard, tenants, and infrastructure. Admin keys can make the same Sightline changes an admin can, including the Halo importer. The secret is shown once.</p>
+      <p class="lede">${lede}</p>
       ${secret}
       <form method="post" action="/admin/api-keys" class="panel">
         <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
         <div class="grid">
           <div><label for="name">Name</label><input id="name" name="name" required maxlength="80"></div>
-          <div><label for="role">Role</label><select id="role" name="role"><option value="read-only">Read-only</option><option value="admin">Admin</option></select></div>
+          ${roleField}
         </div>
         <div class="actions"><button type="submit">Create key</button></div>
       </form>
@@ -547,6 +555,56 @@ export function apiKeysPage({ user, keys, revealed, error, notice }) {
         <thead><tr><th>Name</th><th>Role</th><th>Prefix</th><th>Created</th><th></th></tr></thead>
         <tbody>${rows}</tbody>
       </table></div>`,
+  });
+}
+
+export function httpsPage({ user, tls, error, notice }) {
+  const status = tls.active
+    ? "This process is serving HTTPS on port 3847."
+    : tls.saved
+      ? "A certificate is saved. Restart Sightline to serve HTTPS on port 3847. Until you restart, this process stays on HTTP."
+      : "This process is serving HTTP on port 3847. After a certificate is saved, restart Sightline and that same port serves HTTPS.";
+  const saved = tls.saved
+    ? `<p>Subject: ${escapeHtml(tls.subject)}. Expires ${escapeHtml(tls.validTo)}. The private key stays in the config directory and is not shown.</p>`
+    : "";
+  const storedError = tls.error && !error ? `<p class="banner" role="alert">${escapeHtml(tls.error)}</p>` : "";
+  const remove = tls.saved
+    ? `<form method="post" action="/admin/https">
+        <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
+        <input type="hidden" name="intent" value="clear">
+        <button class="secondary" type="submit">Remove certificate</button>
+      </form>`
+    : "";
+  return layout({
+    title: "HTTPS",
+    user,
+    error,
+    notice,
+    body: `<h1>HTTPS</h1>
+      <p class="lede">${status} There is no second port, and port 8080 is not used. With Docker, run <code>docker compose restart</code> after saving. Without Docker, restart the Node process.</p>
+      ${storedError}
+      ${saved}
+      ${remove}
+      <form method="post" action="/admin/https" class="panel">
+        <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
+        <input type="hidden" name="intent" value="import">
+        <h2>Import a certificate</h2>
+        <p>Paste the PEM certificate and its unencrypted PEM private key. A pair that does not match is rejected. The private key is not shown again.</p>
+        <label for="certificate">Certificate PEM</label>
+        <textarea id="certificate" name="certificate" rows="8" required spellcheck="false"></textarea>
+        <label for="key">Private key PEM</label>
+        <textarea id="key" name="key" rows="8" required spellcheck="false" autocomplete="off"></textarea>
+        <div class="actions"><button type="submit">Save certificate</button></div>
+      </form>
+      <form method="post" action="/admin/https" class="panel">
+        <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
+        <input type="hidden" name="intent" value="generate">
+        <h2>Self-signed certificate</h2>
+        <p>Use this for a LAN hostname when you do not have a certificate from a CA. This certificate is self-signed. The browser warns until the certificate is trusted.</p>
+        <label for="hostname">Hostname</label>
+        <input id="hostname" name="hostname" required maxlength="253" placeholder="server.local or 192.168.1.20" autocomplete="off">
+        <div class="actions"><button type="submit">Generate self-signed certificate</button></div>
+      </form>`,
   });
 }
 

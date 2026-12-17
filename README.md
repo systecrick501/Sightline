@@ -72,8 +72,9 @@ docker compose up -d --build
 - `data/sightline.sqlite` (SQLite also writes `data/sightline.sqlite-wal` and `data/sightline.sqlite-shm` beside it)
 - `config/credentials.json`
 - `config/halo.json`
+- `config/tls.crt` and `config/tls.key`, when an admin has saved HTTPS material
 
-Do not delete `data` or those two credential files when you update. Deleting them removes customers, users, or API keys. Recreating the container keeps those files on the host.
+Do not delete `data` or the config files above when you update. Deleting them removes customers, users, API keys, or the HTTPS certificate. Recreating the container keeps those files on the host.
 
 Docker Compose sets `SIGHTLINE_CONFIG_DIR=/app/config` and `SIGHTLINE_DATA=/app/data/sightline.sqlite`. Those paths are the `./config` and `./data` mounts. A credential saved in the UI is written to `config/credentials.json` on that mount, and sync reads the same file.
 
@@ -109,12 +110,12 @@ Optional environment variables:
 ## Roles
 
 - **Admin** manages users, API credentials, tenant mappings, the daily sync schedule, and the Halo importer. An admin can change another user's role, including Operator, and can set another user's password. Stored passwords are never shown.
-- **Operator** can change tenant mappings and run Sync now. An operator can open the user list and see every account, and cannot create, delete, or change a role or password from that page. An operator cannot change credentials, Halo settings, or the sync schedule. Their own password is changed on the account page.
+- **Operator** can change tenant mappings and run Sync now. An operator can open the user list and see every account, and cannot create, delete, or change a role or password from that page. An operator can create and revoke read-only agent keys, and cannot create, see, or revoke admin keys. An operator cannot change credentials, HTTPS, Halo settings, or the sync schedule. Their own password is changed on the account page.
 - **View only** can open the dashboard and their own account page. The dashboard includes critical infrastructure. Settings, sync, and Halo actions return "View-only users cannot change settings."
 
 ## Agent API keys
 
-An admin creates keys on **Agent keys**. The secret is shown once. Sightline stores only its SHA-256 hash. Revoking a key stops it immediately. Operators and view-only users cannot open that page.
+Admins and operators create keys on **Agent keys**. The secret is shown once, as `Authorization: Bearer sl_...`. Sightline stores only its SHA-256 hash. Revoking a key stops it immediately. An admin can create admin keys and read-only keys, and can see both. An operator can create and revoke read-only keys only, and the page does not list admin keys. A view-only user cannot open the page.
 
 An agent sends the secret on every request:
 
@@ -123,6 +124,24 @@ Authorization: Bearer sl_...
 ```
 
 A read-only key can `GET /api/dashboard`, `GET /api/tenants`, and `GET /api/infrastructure`. It cannot change Sightline. An admin key can make the same changes an admin user can, including Sync now and the existing Halo importer. Add `?tenant=<id>` to read one tenant. Without it, infrastructure matches the All tenants view and includes only devices that are expired or expire within six months.
+
+## HTTPS
+
+Sightline serves HTTP on port **3847** until a certificate is configured. When `config/tls.crt` and `config/tls.key` are present and match, the same port serves HTTPS. There is no second port, and port 8080 is not used. An install with no certificate keeps working over HTTP, including an existing Docker install. Restart Sightline after saving or removing a certificate. With Docker that is `docker compose restart`. The files are mode `0600` on the `./config` volume and are not in git.
+
+Import a certificate you already have:
+
+1. Sign in as an admin and open **HTTPS**.
+2. Paste the PEM certificate and the matching unencrypted PEM private key, then save.
+3. Restart Sightline and open `https://<host>:3847`.
+
+Or generate a self-signed certificate for a LAN hostname:
+
+1. On **HTTPS**, enter the hostname or IPv4 address clients will use.
+2. Generate the self-signed certificate. Browsers warn until that certificate is trusted.
+3. Restart Sightline and open `https://<that-hostname>:3847`.
+
+A certificate and key that do not match are rejected, and the private key is never shown again. This is for the local network. Sightline does not request a public certificate and does not publish itself to the internet.
 
 ## Credential field names
 

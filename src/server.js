@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import http from "node:http";
+import https from "node:https";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -22,6 +23,7 @@ import {
   accountPage,
   credentialsPage,
   apiKeysPage,
+  httpsPage,
   dashboardPage,
   forbiddenPage,
   haloPage,
@@ -41,6 +43,7 @@ import { hashPassword, validatePassword, validateUsername, verifyPassword } from
 import { collectSecrets, redact } from "./redact.js";
 import { tickSchedule } from "./scheduler.js";
 import { runSync } from "./sync.js";
+import { clearTls, createSelfSigned, loadTls, saveTls } from "./tls.js";
 
 const rootDir = path.join(import.meta.dirname, "..");
 const styles = fs.readFileSync(path.join(import.meta.dirname, "styles.css"), "utf8");
@@ -119,7 +122,10 @@ function acceptedRole(value) {
 
 function operatorMay(method, pathname) {
   if (method === "GET") {
-    return pathname === "/admin/users" || pathname === "/admin/mappings" || pathname === "/admin/sync";
+    return pathname === "/admin/users"
+      || pathname === "/admin/mappings"
+      || pathname === "/admin/sync"
+      || pathname === "/admin/api-keys";
   }
   if (method !== "POST") return false;
   return pathname === "/admin/mappings"
@@ -127,7 +133,9 @@ function operatorMay(method, pathname) {
     || pathname === "/admin/unmapped/map"
     || pathname === "/admin/unmapped/create"
     || pathname === "/api/sync"
-    || /^\/admin\/tenants\/\d+\/delete$/.test(pathname);
+    || pathname === "/admin/api-keys"
+    || /^\/admin\/tenants\/\d+\/delete$/.test(pathname)
+    || /^\/admin\/api-keys\/\d+\/revoke$/.test(pathname);
 }
 
 function wantsJson(req) {
@@ -572,13 +580,16 @@ export function createApp(options = {}) {
     }
 
     if (req.method === "GET" && pathname === "/admin/api-keys") {
-      sendHtml(res, 200, apiKeysPage({ user, keys: db.listApiKeys(), notice }));
+      sendHtml(res, 200, apiKeysPage({ user, keys: keysFor(user), notice }));
       return;
     }
     if (req.method === "POST" && pathname === "/admin/api-keys") {
       const name = String(body.name ?? "").trim();
       if (!name || name.length > 80) throw new HttpError(400, "Key name is required.");
       if (!API_KEY_ROLES.has(body.role)) throw new HttpError(400, "Role must be admin or read-only.");
+      if (user.role !== "admin" && body.role !== "read-only") {
+        throw new HttpError(403, "Operators can create read-only keys only.");
+      }
       const generated = generateApiKey();
       const id = db.createApiKey({
         name,
@@ -600,7 +611,7 @@ export function createApp(options = {}) {
       }
       sendHtml(res, 200, apiKeysPage({
         user,
-        keys: db.listApiKeys(),
+        keys: keysFor(user),
         revealed: generated.secret,
         notice: "Copy this key now. It will not be shown again.",
       }));
@@ -609,13 +620,47 @@ export function createApp(options = {}) {
     const apiKeyRevoke = pathname.match(/^\/admin\/api-keys\/(\d+)\/revoke$/);
     if (req.method === "POST" && apiKeyRevoke) {
       const id = Number(apiKeyRevoke[1]);
-      if (!db.getApiKey(id)) throw new HttpError(404, "API key not found.");
+      const key = db.getApiKey(id);
+      if (!key || key.revoked_at || (user.role !== "admin" && key.role !== "read-only")) {
+        throw new HttpError(404, "API key not found.");
+      }
       db.revokeApiKey(id, new Date().toISOString());
       if (wantsJson(req)) {
         sendJson(res, 200, { ok: true });
         return;
       }
       redirect(res, "/admin/api-keys?notice=saved");
+      return;
+    }
+
+    if (req.method === "GET" && pathname === "/admin/https") {
+      sendHtml(res, 200, httpsPage({ user, tls: tlsView(), notice }));
+      return;
+    }
+    if (req.method === "POST" && pathname === "/admin/https") {
+      const intent = String(body.intent || "");
+      try {
+        if (intent === "clear") {
+          clearTls(configDir);
+        } else if (intent === "generate") {
+          const made = createSelfSigned(body.hostname);
+          saveTls(configDir, made.certificate, made.key);
+        } else if (intent === "import") {
+          saveTls(configDir, body.certificate, body.key);
+        } else {
+          throw new HttpError(400, "Choose import, generate, or remove.");
+        }
+      } catch (error) {
+        const message = error instanceof HttpError ? error.message : (error.message || "Certificate PEM is not valid.");
+        if (wantsJson(req)) throw new HttpError(error.status || 400, message);
+        sendHtml(res, error.status || 400, httpsPage({ user, tls: tlsView(), error: message }));
+        return;
+      }
+      if (wantsJson(req)) {
+        sendJson(res, 200, { ok: true, restart: true });
+        return;
+      }
+      redirect(res, "/admin/https?notice=saved");
       return;
     }
 
@@ -870,25 +915,46 @@ export function createApp(options = {}) {
     });
   }
 
-  const server = http.createServer((req, res) => {
+  function keysFor(account) {
+    const keys = db.listApiKeys();
+    if (account.role === "admin") return keys;
+    return keys.filter((key) => key.role === "read-only");
+  }
+
+  function tlsView() {
+    const current = loadTls(configDir);
+    return {
+      active: tlsAtStart.enabled,
+      saved: Boolean(current.enabled),
+      error: current.error || "",
+      subject: current.subject || "",
+      validTo: current.validTo || "",
+    };
+  }
+
+  const tlsAtStart = loadTls(configDir);
+  function onRequest(req, res) {
     handle(req, res).catch((error) => {
       if (res.headersSent) return;
       const status = error.status || 500;
       const message = status === 500 ? "Something went wrong." : error.message;
       if (status === 500) console.error(error);
-      const user = status === 500 ? null : loadUser(req);
+      const account = status === 500 ? null : loadUser(req);
       if (wantsJson(req) || (req.headers.accept || "").includes("application/json")) {
         sendJson(res, status, { error: message });
         return;
       }
       sendHtml(res, status, messagePage({
         title: status === 403 ? "Not allowed" : "Sightline",
-        user,
+        user: account,
         message,
         statusText: "error",
       }));
     });
-  });
+  }
+  const server = tlsAtStart.enabled
+    ? https.createServer({ cert: tlsAtStart.certificate, key: tlsAtStart.key }, onRequest)
+    : http.createServer(onRequest);
 
   function close() {
     clearInterval(interval);
@@ -920,6 +986,8 @@ export function createApp(options = {}) {
     configDir,
     runDir,
     timeZone,
+    secure: tlsAtStart.enabled,
+    tlsError: tlsAtStart.error || "",
     close,
   };
 }
@@ -990,7 +1058,9 @@ export async function startServer(options = {}) {
   writePid(app);
   const address = app.server.address();
   if (!options.quiet) {
-    console.log(`Sightline listening on http://${address.address}:${address.port}`);
+    if (app.tlsError) console.error(`Sightline TLS was not enabled: ${app.tlsError}`);
+    const scheme = app.secure ? "https" : "http";
+    console.log(`Sightline listening on ${scheme}://${address.address}:${address.port}`);
   }
   return app;
 }
