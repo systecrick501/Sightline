@@ -40,7 +40,14 @@ async function signIn(app, username, password) {
   return cookieFrom(login);
 }
 
-test("all tenants is one combined row and neither view shows device or license totals", async () => {
+function sourceCells(html, customer) {
+  const start = html.indexOf(`scope="row">${customer}<`);
+  assert.ok(start > 0, customer);
+  const row = html.slice(start, html.indexOf("</tr>", start));
+  return [...row.matchAll(/<td>([\s\S]*?)<\/td>/g)].map((match) => match[1]);
+}
+
+test("all tenants sums device and license totals under each product", async () => {
   const { app, dir } = await makeApp({
     scheduleIntervalMs: 24 * 60 * 60 * 1000,
     collectors: {
@@ -50,10 +57,22 @@ test("all tenants is one combined row and neither view shows device or license t
           customer("2", "Fabrikam", 9, null, []),
         ],
       }),
+      huntress: async () => ({
+        customers: [
+          customer("h1", "Contoso", 2, null, []),
+          customer("h2", "Fabrikam", 5, null, []),
+        ],
+      }),
       microsoft365: async () => ({
         customers: [
           customer("c", "Contoso", null, 3, []),
           customer("f", "Fabrikam", null, 6, []),
+        ],
+      }),
+      avanan: async () => ({
+        customers: [
+          customer("a1", "Contoso", null, 1, []),
+          customer("a2", "Fabrikam", null, 4, []),
         ],
       }),
     },
@@ -64,7 +83,9 @@ test("all tenants is one combined row and neither view shows device or license t
     const csrf = csrfFrom(home.text);
     saveSourceCredentials(app.configDir, {
       ninjaone: { baseUrl: "https://app.ninjarmm.com", clientId: "id", clientSecret: "secret" },
+      huntress: { apiKey: "key", apiSecret: "secret" },
       microsoft365: { clientId: "app", clientSecret: "secret" },
+      avanan: { baseUrl: "https://smart-api-production-1-us.avanan.net", clientId: "app", clientSecret: "secret" },
     });
     await request(app, "POST", "/admin/tenants", { cookie, body: { _csrf: csrf, display_name: "Contoso" } });
     await request(app, "POST", "/admin/tenants", { cookie, body: { _csrf: csrf, display_name: "Fabrikam" } });
@@ -78,8 +99,12 @@ test("all tenants is one combined row and neither view shows device or license t
         tenant_id: String(contoso.id),
         ninjaone__external_id: "1",
         ninjaone__external_name: "Contoso",
+        huntress__external_id: "h1",
+        huntress__external_name: "Contoso",
         microsoft365__external_id: "c",
         microsoft365__external_name: "Contoso",
+        avanan__external_id: "a1",
+        avanan__external_name: "Contoso",
       },
     });
     await request(app, "POST", "/admin/mappings", {
@@ -89,8 +114,12 @@ test("all tenants is one combined row and neither view shows device or license t
         tenant_id: String(fabrikam.id),
         ninjaone__external_id: "2",
         ninjaone__external_name: "Fabrikam",
+        huntress__external_id: "h2",
+        huntress__external_name: "Fabrikam",
         microsoft365__external_id: "f",
         microsoft365__external_name: "Fabrikam",
+        avanan__external_id: "a2",
+        avanan__external_name: "Fabrikam",
       },
     });
     await request(app, "POST", "/api/sync", { cookie, json: true, body: { _csrf: csrf } });
@@ -105,15 +134,30 @@ test("all tenants is one combined row and neither view shows device or license t
     assert.match(all.text, /value="all" selected>All tenants/);
     assert.match(all.text, new RegExp(`value="${contoso.id}">Contoso`));
     assert.match(all.text, new RegExp(`value="${fabrikam.id}">Fabrikam`));
+    const summed = sourceCells(all.text, "All Tenants");
+    assert.match(summed[0], /9 licenses/);
+    assert.match(summed[1], /13 devices/);
+    assert.match(summed[2], /7 devices/);
+    assert.match(summed[3], /5 licenses/);
+    assert.doesNotMatch(summed[4], /devices|licenses/);
+    assert.doesNotMatch(summed[1], /licenses/);
+    assert.doesNotMatch(summed[0], /devices/);
+
     const one = await request(app, "GET", `/?tenant=${contoso.id}`, { cookie });
     assert.doesNotMatch(one.text, /All Tenants/);
     assert.match(one.text, /scope="row">Contoso/);
     assert.doesNotMatch(one.text, /<th>Devices<\/th>/);
     assert.doesNotMatch(one.text, /<th>Licenses<\/th>/);
-    assert.doesNotMatch(one.text, /<td>4<\/td>/);
-    assert.doesNotMatch(one.text, /<td>3<\/td>/);
-    assert.doesNotMatch(one.text, /<td>13<\/td>/);
-    assert.doesNotMatch(one.text, /<td>9<\/td>/);
+    const own = sourceCells(one.text, "Contoso");
+    assert.match(own[0], /3 licenses/);
+    assert.match(own[1], /4 devices/);
+    assert.match(own[2], /2 devices/);
+    assert.match(own[3], /1 license/);
+    assert.doesNotMatch(own[4], /devices|licenses/);
+    assert.doesNotMatch(one.text, /13 devices/);
+    assert.doesNotMatch(one.text, /9 licenses/);
+    assert.doesNotMatch(one.text, /7 devices/);
+    assert.doesNotMatch(one.text, /5 licenses/);
   } finally {
     await stopApp(app, dir);
   }
@@ -255,6 +299,8 @@ test("admin and read-only agent keys keep their limits", async () => {
     assert.equal(dashboard.body.rows[0].name, "All Tenants");
     assert.equal(dashboard.body.rows[0].deviceCount, undefined);
     assert.equal(dashboard.body.rows[0].licenseCount, undefined);
+    assert.equal(dashboard.body.rows[0].services.ninjaone.deviceCount, 2);
+    assert.equal(dashboard.body.rows[0].services.microsoft365.licenseCount, undefined);
     assert.equal(dashboard.body.assets[0].deviceName, "Contoso-DC");
     const tenants = await request(app, "GET", "/api/tenants", { json: true, headers: auth });
     assert.equal(tenants.body.tenants[0].name, "Contoso");
