@@ -20,7 +20,7 @@ export class SightlineDb {
         id INTEGER PRIMARY KEY,
         username TEXT UNIQUE NOT NULL,
         password_hash TEXT NOT NULL,
-        role TEXT NOT NULL CHECK(role IN ('admin', 'viewer')),
+        role TEXT NOT NULL CHECK(role IN ('admin', 'viewer', 'operator')),
         created_at TEXT NOT NULL
       );
 
@@ -106,6 +106,32 @@ export class SightlineDb {
       "INSERT INTO sync_status (source) VALUES (?) ON CONFLICT(source) DO NOTHING",
     );
     for (const source of COLLECT_SOURCES) status.run(source);
+    this.#allowOperatorRole();
+  }
+
+  #allowOperatorRole() {
+    const row = this.db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").get();
+    if (!row || String(row.sql).includes("'operator'")) return;
+    this.db.exec("PRAGMA foreign_keys = OFF");
+    try {
+      this.#tx(() => {
+        this.db.exec(`
+          CREATE TABLE users_next (
+            id INTEGER PRIMARY KEY,
+            username TEXT UNIQUE NOT NULL,
+            password_hash TEXT NOT NULL,
+            role TEXT NOT NULL CHECK(role IN ('admin', 'viewer', 'operator')),
+            created_at TEXT NOT NULL
+          );
+          INSERT INTO users_next (id, username, password_hash, role, created_at)
+            SELECT id, username, password_hash, role, created_at FROM users;
+          DROP TABLE users;
+          ALTER TABLE users_next RENAME TO users;
+        `);
+      });
+    } finally {
+      this.db.exec("PRAGMA foreign_keys = ON");
+    }
   }
 
   close() {
