@@ -17,6 +17,8 @@ test("Docker image uses Node.js 22 and does not bake in secrets", () => {
   assert.doesNotMatch(dockerfile, /COPY[^\n]*credentials\.json/);
   assert.doesNotMatch(dockerfile, /COPY[^\n]*halo\.json/);
   assert.doesNotMatch(dockerfile, /COPY\s+\.\s/);
+  assert.match(dockerfile, /COPY src \.\/src/);
+  assert.equal(fs.existsSync(path.join(root, "src/favicon.svg")), true);
 
   const ignore = fs.readFileSync(path.join(root, ".dockerignore"), "utf8");
   assert.match(ignore, /config\/credentials\.json/);

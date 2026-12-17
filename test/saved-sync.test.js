@@ -184,7 +184,7 @@ test("a saved mapping stays mapped when a source returns an error", async () => 
     assert.match(sync.body.results.find((result) => result.source === "microsoft365").error, /Credentials are not configured/);
 
     const dashboard = await request(app, "GET", "/", { cookie });
-    assert.deepEqual(pillsFor(dashboard.text, "SYSTEC"), [
+    assert.deepEqual(pillsFor(dashboard.text, "All Tenants"), [
       "Mapped",
       "Mapped",
       "Not mapped",
@@ -215,7 +215,7 @@ test("a saved mapping stays mapped when a source returns an error", async () => 
 
     await request(app, "POST", "/api/sync", { cookie, json: true, body: { _csrf: csrf } });
     const again = await request(app, "GET", "/", { cookie });
-    assert.deepEqual(pillsFor(again.text, "SYSTEC"), [
+    assert.deepEqual(pillsFor(again.text, "All Tenants"), [
       "Mapped",
       "Mapped",
       "Not mapped",
@@ -235,7 +235,7 @@ test("a saved mapping stays mapped when a source returns an error", async () => 
       },
     });
     const cleared = await request(app, "GET", "/", { cookie });
-    assert.equal(pillsFor(cleared.text, "SYSTEC")[1], "Not mapped");
+    assert.equal(pillsFor(cleared.text, "All Tenants")[1], "Not mapped");
     assert.equal(app.db.listMappings("microsoft365").find((row) => row.tenant_id === tenantId).external_id, "tenant-guid");
     assert.equal(fetches, 0);
   } finally {

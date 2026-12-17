@@ -147,7 +147,10 @@ test("critical infrastructure lists servers and firewalls and unknown dates", as
   assert.equal(ninja.customers[0].assets[1].kind, "firewall");
   assert.equal(ninja.customers[0].assets[1].renewalDate, null);
   assert.equal(ninja.customers[0].assets[1].endOfLifeDate, "2031-04-01");
-  assert.equal(ninjaFetch.calls.filter((call) => call.method === "GET").length, 2);
+  assert.deepEqual(
+    ninjaFetch.calls.filter((call) => call.method === "GET").map((call) => new URL(call.url).pathname),
+    ["/v2/organizations", "/v2/devices-detailed", "/v2/device/1"],
+  );
 
   const sonicFetch = mockFetch(async (call) => {
     if (call.url.includes("/api/hgms/get-cloud-tenants")) {

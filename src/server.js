@@ -44,6 +44,7 @@ import { runSync } from "./sync.js";
 
 const rootDir = path.join(import.meta.dirname, "..");
 const styles = fs.readFileSync(path.join(import.meta.dirname, "styles.css"), "utf8");
+const favicon = fs.readFileSync(path.join(import.meta.dirname, "favicon.svg"));
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -307,6 +308,11 @@ export function createApp(options = {}) {
     if (req.method === "GET" && pathname === "/styles.css") {
       res.writeHead(200, { ...securityHeaders(), "content-type": "text/css; charset=utf-8" });
       res.end(styles);
+      return;
+    }
+    if (req.method === "GET" && pathname === "/favicon.svg") {
+      res.writeHead(200, { ...securityHeaders(), "content-type": "image/svg+xml" });
+      res.end(favicon);
       return;
     }
     if (req.method === "GET" && pathname === "/refresh.js") {

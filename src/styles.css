@@ -129,7 +129,6 @@ h2 { font-size: 1.05rem; margin: 0 0 8px; }
 table { width: 100%; border-collapse: collapse; background: var(--card); }
 th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { font-size: 0.78rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
-tr.totals th, tr.totals td { font-weight: 700; background: #f7f9fb; }
 .pill {
   display: inline-block;
   border-radius: 999px;

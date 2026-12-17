@@ -87,6 +87,8 @@ export class SightlineDb {
         kind TEXT NOT NULL CHECK(kind IN ('server', 'firewall')),
         name TEXT NOT NULL,
         os_firmware TEXT,
+        manufacturer TEXT,
+        model TEXT,
         renewal_date TEXT,
         end_of_life_date TEXT,
         tenant_id INTEGER REFERENCES tenants(id) ON DELETE SET NULL,
@@ -121,6 +123,18 @@ export class SightlineDb {
     this.#allowOperatorRole();
     this.#rememberDashboardTenant();
     this.#addAssetOsFirmware();
+    this.#addAssetHardware();
+  }
+
+  #addAssetHardware() {
+    const columns = this.db.prepare("PRAGMA table_info(assets)").all();
+    if (!columns.length) return;
+    if (!columns.some((column) => column.name === "manufacturer")) {
+      this.db.exec("ALTER TABLE assets ADD COLUMN manufacturer TEXT");
+    }
+    if (!columns.some((column) => column.name === "model")) {
+      this.db.exec("ALTER TABLE assets ADD COLUMN model TEXT");
+    }
   }
 
   #addAssetOsFirmware() {
@@ -374,6 +388,7 @@ export class SightlineDb {
     return this.db
       .prepare(
         `SELECT assets.source, assets.device_id, assets.kind, assets.name, assets.os_firmware,
+                assets.manufacturer, assets.model,
                 assets.renewal_date, assets.end_of_life_date, assets.customer_name,
                 assets.tenant_id, tenants.display_name AS tenant_name
          FROM assets
@@ -477,6 +492,8 @@ export class SightlineDb {
           kind: asset.kind,
           name: String(asset.name || deviceId),
           osFirmware: asset.osFirmware || null,
+          manufacturer: asset.manufacturer || null,
+          model: asset.model || null,
           renewalDate: asset.renewalDate || null,
           endOfLifeDate: asset.endOfLifeDate || null,
           tenantId: tenantId ?? null,
@@ -489,8 +506,8 @@ export class SightlineDb {
     this.db.prepare("DELETE FROM assets WHERE source = ?").run(source);
     const insert = this.db.prepare(
       `INSERT INTO assets
-         (source, device_id, kind, name, os_firmware, renewal_date, end_of_life_date, tenant_id, customer_name)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (source, device_id, kind, name, os_firmware, manufacturer, model, renewal_date, end_of_life_date, tenant_id, customer_name)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     for (const asset of rows.values()) {
       insert.run(
@@ -499,6 +516,8 @@ export class SightlineDb {
         asset.kind,
         asset.name,
         asset.osFirmware,
+        asset.manufacturer,
+        asset.model,
         asset.renewalDate,
         asset.endOfLifeDate,
         asset.tenantId,

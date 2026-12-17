@@ -71,8 +71,12 @@ test("all tenants includes infrastructure and one tenant hides the others", asyn
     const all = await request(app, "GET", "/", { cookie });
     assert.equal(all.status, 200);
     assert.match(all.text, /value="all" selected>All tenants/);
-    assert.match(all.text, /scope="row">Contoso</);
-    assert.match(all.text, /scope="row">Fabrikam</);
+    assert.match(all.text, /scope="row">All Tenants</);
+    assert.equal([...all.text.matchAll(/scope="row">/g)].length, 1);
+    assert.doesNotMatch(all.text, /scope="row">Contoso</);
+    assert.doesNotMatch(all.text, /scope="row">Fabrikam</);
+    assert.match(all.text, new RegExp(`value="${contoso.id}">Contoso`));
+    assert.match(all.text, new RegExp(`value="${fabrikam.id}">Fabrikam`));
     assert.match(all.text, /Critical infrastructure/);
     assert.match(all.text, /Contoso-DC/);
     assert.match(all.text, new RegExp(contosoDay));

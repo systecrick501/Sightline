@@ -1,4 +1,4 @@
-import { ninjaAsset } from "../assets.js";
+import { ninjaAsset, ninjaServerNeedsDetail } from "../assets.js";
 import { assertHostname, originOf } from "../hosts.js";
 import { acquireClientCredentialsToken } from "./oauth.js";
 import { readOnlyGet } from "./read-only-http.js";
@@ -38,7 +38,8 @@ export class NinjaOneClient {
     });
     const headers = { authorization: `Bearer ${token}`, accept: "application/json" };
     const organizations = await readPages(`${origin}/v2/organizations`, headers, this.fetchImpl);
-    const devices = await readPages(`${origin}/v2/devices`, headers, this.fetchImpl);
+    const listed = await readPages(`${origin}/v2/devices-detailed`, headers, this.fetchImpl);
+    const devices = await enrichServers(origin, headers, this.fetchImpl, listed);
     const counts = new Map();
     for (const device of devices) {
       const orgId = device.organizationId ?? device.organization_id;
@@ -66,6 +67,46 @@ export class NinjaOneClient {
     });
     return { customers };
   }
+}
+
+async function enrichServers(origin, headers, fetchImpl, devices) {
+  const enriched = [];
+  for (const device of devices) {
+    if (!ninjaServerNeedsDetail(device)) {
+      enriched.push(device);
+      continue;
+    }
+    const id = device?.id ?? device?.deviceId;
+    if (id == null || String(id).trim() === "") {
+      enriched.push(device);
+      continue;
+    }
+    try {
+      const detail = await readOnlyGet(`${origin}/v2/device/${encodeURIComponent(String(id))}`, { headers, fetchImpl });
+      enriched.push(mergeDevice(device, detail));
+    } catch {
+      enriched.push(device);
+    }
+  }
+  return enriched;
+}
+
+function mergeDevice(base, extra) {
+  if (!extra || typeof extra !== "object" || Array.isArray(extra)) return base;
+  return mergeRecord(base, extra);
+}
+
+function mergeRecord(base, extra) {
+  const out = base && typeof base === "object" && !Array.isArray(base) ? { ...base } : {};
+  for (const [key, value] of Object.entries(extra)) {
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      out[key] = mergeRecord(out[key], value);
+      continue;
+    }
+    if (value != null && String(value).trim() !== "") out[key] = value;
+    else if (out[key] == null) out[key] = value;
+  }
+  return out;
 }
 
 async function readPages(firstUrl, headers, fetchImpl) {
