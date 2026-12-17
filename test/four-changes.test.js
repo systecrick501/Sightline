@@ -1,3 +1,4 @@
+import { expiresWithinSixMonths } from "../src/assets.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
@@ -217,14 +218,22 @@ test("critical infrastructure lists servers and firewalls and unknown dates", as
     await request(app, "POST", "/api/sync", { cookie, json: true, body: { _csrf: csrf } });
     const page = await request(app, "GET", "/", { cookie });
     assert.equal(page.status, 200);
-    assert.match(page.text, /DC1/);
-    assert.match(page.text, /2027-05-01/);
-    assert.match(page.text, /Unknown/);
-    assert.match(page.text, /FW1/);
-    assert.match(page.text, /2026-12-01/);
-    assert.match(page.text, /FW2/);
+    for (const [name, day] of [["DC1", "2027-05-01"], ["Edge", "2031-04-01"], ["FW1", "2026-12-01"]]) {
+      if (expiresWithinSixMonths(day)) assert.match(page.text, new RegExp(name));
+      else assert.doesNotMatch(page.text, new RegExp(`>${name}<`));
+    }
+    assert.doesNotMatch(page.text, />FW2</);
     assert.equal(page.text.includes("Laptop"), false);
     assert.match(page.text, /Microsoft 365, Huntress, and Avanan do not return servers/);
+    const full = await request(app, "GET", `/?tenant=${tenantId}`, { cookie });
+    assert.match(full.text, /OS or firmware/);
+    assert.match(full.text, /DC1/);
+    assert.match(full.text, /2027-05-01/);
+    assert.match(full.text, /Unknown/);
+    assert.match(full.text, /FW1/);
+    assert.match(full.text, /2026-12-01/);
+    assert.match(full.text, /FW2/);
+    assert.match(full.text, /Edge/);
 
     const viewerLogin = await request(app, "POST", "/login", {
       json: true,
@@ -238,7 +247,7 @@ test("critical infrastructure lists servers and firewalls and unknown dates", as
       json: true,
       body: { username: "vera", password: "view-only-pass-1" },
     }));
-    const viewerPage = await request(app, "GET", "/", { cookie: viewer });
+    const viewerPage = await request(app, "GET", `/?tenant=${tenantId}`, { cookie: viewer });
     assert.equal(viewerPage.status, 200);
     assert.match(viewerPage.text, /Critical infrastructure/);
     assert.match(viewerPage.text, /Edge/);

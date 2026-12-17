@@ -3,6 +3,7 @@ import http from "node:http";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { API_KEY_ROLES, generateApiKey, hashApiKey } from "./api-keys.js";
 import { configurationError, loadHaloConfig, loadSourceCredentials, resolveConfigDir, resolveDbPath, saveHaloConfig, saveSourceCredentials } from "./config-store.js";
 import {
   COLLECT_SOURCES,
@@ -20,6 +21,7 @@ import { assertHttpsUrl } from "./hosts.js";
 import {
   accountPage,
   credentialsPage,
+  apiKeysPage,
   dashboardPage,
   forbiddenPage,
   haloPage,
@@ -187,6 +189,23 @@ export function createApp(options = {}) {
   const lock = { current: false };
 
   function loadUser(req) {
+    const header = String(req.headers.authorization || "");
+    if (/^Bearer\b/i.test(header)) {
+      const match = header.match(/^Bearer\s+(\S+)\s*$/i);
+      if (!match) return { auth: "invalid" };
+      const key = db.findActiveApiKey(hashApiKey(match[1]));
+      if (!key) return { auth: "invalid" };
+      return {
+        auth: "api-key",
+        role: key.role,
+        user_id: null,
+        username: key.name,
+        key_id: key.id,
+        csrf_token: "",
+        token: "",
+        dashboard_tenant: "",
+      };
+    }
     db.deleteExpiredSessions(new Date().toISOString());
     const token = parseCookies(req).sightline;
     if (!token) return null;
@@ -207,12 +226,18 @@ export function createApp(options = {}) {
     res.setHeader("set-cookie", sessionCookie(token));
   }
 
+  function tenantIdFromValue(choice) {
+    if (!choice || choice === "all") return null;
+    const id = Number(choice);
+    if (!Number.isInteger(id) || !db.listTenants().some((tenant) => tenant.id === id)) return null;
+    return id;
+  }
+
   function tenantIdFromSession(user) {
     const choice = String(user.dashboard_tenant ?? "");
     if (!choice) return null;
-    const id = Number(choice);
-    const known = Number.isInteger(id) && db.listTenants().some((tenant) => tenant.id === id);
-    if (!known) {
+    const id = tenantIdFromValue(choice);
+    if (id == null) {
       db.setDashboardTenant(user.token, "");
       user.dashboard_tenant = "";
       return null;
@@ -221,6 +246,9 @@ export function createApp(options = {}) {
   }
 
   function rememberTenant(user, url) {
+    if (user.auth === "api-key") {
+      return url.searchParams.has("tenant") ? tenantIdFromValue(String(url.searchParams.get("tenant") ?? "")) : null;
+    }
     if (!url.searchParams.has("tenant")) return tenantIdFromSession(user);
     const requested = String(url.searchParams.get("tenant") ?? "");
     let tenantId = null;
@@ -294,6 +322,7 @@ export function createApp(options = {}) {
     const userCount = db.countUsers();
     const user = loadUser(req);
     const body = await readBody(req);
+    if (user?.auth === "invalid") throw new HttpError(401, "Invalid API key.");
 
     if (userCount === 0 && pathname !== "/setup") {
       if (wantsJson(req)) throw new HttpError(409, "Create the first admin at /setup.");
@@ -381,7 +410,24 @@ export function createApp(options = {}) {
       return;
     }
     if (req.method === "GET" && pathname === "/api/dashboard") {
-      sendJson(res, 200, buildDashboard(db, tenantIdFromSession(user)));
+      const tenantId = user.auth === "api-key" ? rememberTenant(user, url) : tenantIdFromSession(user);
+      sendJson(res, 200, buildDashboard(db, tenantId));
+      return;
+    }
+    if (req.method === "GET" && pathname === "/api/tenants") {
+      sendJson(res, 200, {
+        tenants: db.listTenants().map((tenant) => ({ id: tenant.id, name: tenant.display_name })),
+      });
+      return;
+    }
+    if (req.method === "GET" && pathname === "/api/infrastructure") {
+      const tenantId = user.auth === "api-key" ? rememberTenant(user, url) : tenantIdFromSession(user);
+      const dashboard = buildDashboard(db, tenantId);
+      sendJson(res, 200, {
+        tenantId: dashboard.tenantId,
+        tenantName: dashboard.tenantName,
+        assets: dashboard.assets,
+      });
       return;
     }
     if (req.method === "GET" && pathname === "/infrastructure") {
@@ -420,7 +466,9 @@ export function createApp(options = {}) {
       if (!allowed) {
         const message = user.role === "operator"
           ? "Operators cannot change that setting."
-          : "View-only users cannot change settings.";
+          : user.role === "read-only"
+            ? "Read-only API keys cannot change settings."
+            : "View-only users cannot change settings.";
         if (wantsJson(req) || req.method !== "GET") {
           throw new HttpError(403, message);
         }
@@ -514,6 +562,54 @@ export function createApp(options = {}) {
         return;
       }
       redirect(res, "/admin/users?notice=password-changed");
+      return;
+    }
+
+    if (req.method === "GET" && pathname === "/admin/api-keys") {
+      sendHtml(res, 200, apiKeysPage({ user, keys: db.listApiKeys(), notice }));
+      return;
+    }
+    if (req.method === "POST" && pathname === "/admin/api-keys") {
+      const name = String(body.name ?? "").trim();
+      if (!name || name.length > 80) throw new HttpError(400, "Key name is required.");
+      if (!API_KEY_ROLES.has(body.role)) throw new HttpError(400, "Role must be admin or read-only.");
+      const generated = generateApiKey();
+      const id = db.createApiKey({
+        name,
+        role: body.role,
+        keyHash: generated.keyHash,
+        prefix: generated.prefix,
+        createdAt: new Date().toISOString(),
+      });
+      if (wantsJson(req)) {
+        sendJson(res, 200, {
+          ok: true,
+          id,
+          name,
+          role: body.role,
+          prefix: generated.prefix,
+          token: generated.secret,
+        });
+        return;
+      }
+      sendHtml(res, 200, apiKeysPage({
+        user,
+        keys: db.listApiKeys(),
+        revealed: generated.secret,
+        notice: "Copy this key now. It will not be shown again.",
+      }));
+      return;
+    }
+    const apiKeyRevoke = pathname.match(/^\/admin\/api-keys\/(\d+)\/revoke$/);
+    if (req.method === "POST" && apiKeyRevoke) {
+      const id = Number(apiKeyRevoke[1]);
+      if (!db.getApiKey(id)) throw new HttpError(404, "API key not found.");
+      db.revokeApiKey(id, new Date().toISOString());
+      if (wantsJson(req)) {
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+      redirect(res, "/admin/api-keys?notice=saved");
       return;
     }
 
@@ -859,6 +955,7 @@ function presenceFrom(values) {
 }
 
 function assertCsrf(user, body, req) {
+  if (user?.auth === "api-key") return;
   const sent = body?._csrf || req.headers["x-csrf-token"];
   if (!user || !sent || sent !== user.csrf_token) {
     throw new HttpError(403, "Missing or invalid CSRF token.");

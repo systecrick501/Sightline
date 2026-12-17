@@ -112,6 +112,18 @@ Optional environment variables:
 - **Operator** can change tenant mappings and run Sync now. An operator can open the user list and see every account, and cannot create, delete, or change a role or password from that page. An operator cannot change credentials, Halo settings, or the sync schedule. Their own password is changed on the account page.
 - **View only** can open the dashboard and their own account page. The dashboard includes critical infrastructure. Settings, sync, and Halo actions return "View-only users cannot change settings."
 
+## Agent API keys
+
+An admin creates keys on **Agent keys**. The secret is shown once. Sightline stores only its SHA-256 hash. Revoking a key stops it immediately. Operators and view-only users cannot open that page.
+
+An agent sends the secret on every request:
+
+```
+Authorization: Bearer sl_...
+```
+
+A read-only key can `GET /api/dashboard`, `GET /api/tenants`, and `GET /api/infrastructure`. It cannot change Sightline. An admin key can make the same changes an admin user can, including Sync now and the existing Halo importer. Add `?tenant=<id>` to read one tenant. Without it, infrastructure matches the All tenants view and includes only devices that are expired or expire within six months.
+
 ## Credential field names
 
 Copy `config/credentials.example.json` to `config/credentials.json`, and `config/halo.example.json` to `config/halo.json`. Fill them in on the admin pages or in those files. Sightline writes them with mode `0600`. They are gitignored. Do not commit them. The examples contain empty strings and no sample secrets.

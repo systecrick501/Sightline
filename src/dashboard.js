@@ -1,3 +1,4 @@
+import { expirationOf, expiresWithinSixMonths } from "./assets.js";
 import { COLLECT_SOURCES, DEVICE_SOURCES, LICENSE_SOURCES, SOURCE_LABELS } from "./constants.js";
 
 export function sourceIsFailing(status) {
@@ -20,7 +21,7 @@ export function cellState({ mapping, snapshot, failing }) {
   return on ? { state: "on", label: "On" } : { state: "off", label: "Off" };
 }
 
-export function buildDashboard(db, tenantId = null) {
+export function buildDashboard(db, tenantId = null, now = new Date()) {
   const tenants = db.listTenants();
   const selected = tenantId == null ? null : tenants.find((tenant) => tenant.id === Number(tenantId)) || null;
   const visible = selected ? [selected] : tenants;
@@ -85,7 +86,22 @@ export function buildDashboard(db, tenantId = null) {
       lastTrigger: status.last_trigger || "",
     };
   });
-  const assets = db.listAssets().filter((asset) => !selected || asset.tenant_id === selected.id);
+  const assets = db.listAssets()
+    .filter((asset) => !selected || asset.tenant_id === selected.id)
+    .map((asset) => ({
+      tenantId: asset.tenant_id,
+      tenantName: asset.tenant_name || asset.customer_name || "Unmapped",
+      deviceName: asset.name,
+      osFirmware: asset.os_firmware || null,
+      expiration: expirationOf(asset.renewal_date, asset.end_of_life_date),
+      kind: asset.kind,
+      source: asset.source,
+    }))
+    .filter((asset) => selected || expiresWithinSixMonths(asset.expiration, now));
+  const totals = {
+    deviceCount: rows.reduce((sum, row) => sum + row.deviceCount, 0),
+    licenseCount: rows.reduce((sum, row) => sum + row.licenseCount, 0),
+  };
   return {
     rows,
     sources,
@@ -93,6 +109,7 @@ export function buildDashboard(db, tenantId = null) {
     empty: rows.length === 0,
     failingSources: sources.filter((source) => source.failing),
     assets,
+    totals,
     tenantId: selected ? selected.id : null,
     tenantName: selected ? selected.display_name : "All tenants",
     tenants: tenants.map((tenant) => ({ id: tenant.id, name: tenant.display_name })),

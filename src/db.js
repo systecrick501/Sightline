@@ -86,11 +86,22 @@ export class SightlineDb {
         device_id TEXT NOT NULL,
         kind TEXT NOT NULL CHECK(kind IN ('server', 'firewall')),
         name TEXT NOT NULL,
+        os_firmware TEXT,
         renewal_date TEXT,
         end_of_life_date TEXT,
         tenant_id INTEGER REFERENCES tenants(id) ON DELETE SET NULL,
         customer_name TEXT NOT NULL DEFAULT '',
         PRIMARY KEY (source, device_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS api_keys (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        role TEXT NOT NULL CHECK(role IN ('admin', 'read-only')),
+        key_hash TEXT NOT NULL UNIQUE,
+        prefix TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        revoked_at TEXT
       );
     `);
     const defaults = {
@@ -109,6 +120,13 @@ export class SightlineDb {
     for (const source of COLLECT_SOURCES) status.run(source);
     this.#allowOperatorRole();
     this.#rememberDashboardTenant();
+    this.#addAssetOsFirmware();
+  }
+
+  #addAssetOsFirmware() {
+    const columns = this.db.prepare("PRAGMA table_info(assets)").all();
+    if (!columns.length || columns.some((column) => column.name === "os_firmware")) return;
+    this.db.exec("ALTER TABLE assets ADD COLUMN os_firmware TEXT");
   }
 
   #rememberDashboardTenant() {
@@ -355,7 +373,7 @@ export class SightlineDb {
   listAssets() {
     return this.db
       .prepare(
-        `SELECT assets.source, assets.device_id, assets.kind, assets.name,
+        `SELECT assets.source, assets.device_id, assets.kind, assets.name, assets.os_firmware,
                 assets.renewal_date, assets.end_of_life_date, assets.customer_name,
                 assets.tenant_id, tenants.display_name AS tenant_name
          FROM assets
@@ -458,6 +476,7 @@ export class SightlineDb {
           deviceId,
           kind: asset.kind,
           name: String(asset.name || deviceId),
+          osFirmware: asset.osFirmware || null,
           renewalDate: asset.renewalDate || null,
           endOfLifeDate: asset.endOfLifeDate || null,
           tenantId: tenantId ?? null,
@@ -470,8 +489,8 @@ export class SightlineDb {
     this.db.prepare("DELETE FROM assets WHERE source = ?").run(source);
     const insert = this.db.prepare(
       `INSERT INTO assets
-         (source, device_id, kind, name, renewal_date, end_of_life_date, tenant_id, customer_name)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+         (source, device_id, kind, name, os_firmware, renewal_date, end_of_life_date, tenant_id, customer_name)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     for (const asset of rows.values()) {
       insert.run(
@@ -479,12 +498,51 @@ export class SightlineDb {
         asset.deviceId,
         asset.kind,
         asset.name,
+        asset.osFirmware,
         asset.renewalDate,
         asset.endOfLifeDate,
         asset.tenantId,
         asset.customerName,
       );
     }
+  }
+
+  createApiKey({ name, role, keyHash, prefix, createdAt }) {
+    const result = this.db
+      .prepare(
+        "INSERT INTO api_keys (name, role, key_hash, prefix, created_at) VALUES (?, ?, ?, ?, ?)",
+      )
+      .run(name, role, keyHash, prefix, createdAt);
+    return Number(result.lastInsertRowid);
+  }
+
+  listApiKeys() {
+    return this.db
+      .prepare(
+        `SELECT id, name, role, prefix, created_at
+         FROM api_keys
+         WHERE revoked_at IS NULL
+         ORDER BY created_at, id`,
+      )
+      .all();
+  }
+
+  getApiKey(id) {
+    return this.db.prepare("SELECT id, name, role, prefix, revoked_at FROM api_keys WHERE id = ?").get(id);
+  }
+
+  findActiveApiKey(keyHash) {
+    return this.db
+      .prepare(
+        `SELECT id, name, role, prefix
+         FROM api_keys
+         WHERE key_hash = ? AND revoked_at IS NULL`,
+      )
+      .get(keyHash);
+  }
+
+  revokeApiKey(id, at) {
+    this.db.prepare("UPDATE api_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").run(at, id);
   }
 }
 

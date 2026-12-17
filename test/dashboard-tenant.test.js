@@ -3,6 +3,12 @@ import test from "node:test";
 import { saveSourceCredentials } from "../src/config-store.js";
 import { cookieFrom, csrfFrom, makeApp, request, stopApp } from "./helpers.js";
 
+function utcDay(monthsFromNow) {
+  const date = new Date();
+  date.setUTCMonth(date.getUTCMonth() + monthsFromNow);
+  return date.toISOString().slice(0, 10);
+}
+
 function customer(externalId, externalName, deviceCount, asset) {
   return {
     externalId,
@@ -17,6 +23,8 @@ function customer(externalId, externalName, deviceCount, asset) {
 }
 
 test("all tenants includes infrastructure and one tenant hides the others", async () => {
+  const contosoDay = utcDay(1);
+  const fabrikamDay = utcDay(2);
   let fetches = 0;
   const { app, dir } = await makeApp({
     scheduleIntervalMs: 24 * 60 * 60 * 1000,
@@ -27,8 +35,8 @@ test("all tenants includes infrastructure and one tenant hides the others", asyn
     collectors: {
       ninjaone: async () => ({
         customers: [
-          customer("1", "Contoso", 4, { kind: "server", deviceId: "dc", name: "Contoso-DC", renewalDate: "2027-01-01", endOfLifeDate: null }),
-          customer("2", "Fabrikam", 9, { kind: "firewall", deviceId: "fw", name: "Fabrikam-FW", renewalDate: null, endOfLifeDate: "2030-06-01" }),
+          customer("1", "Contoso", 4, { kind: "server", deviceId: "dc", name: "Contoso-DC", renewalDate: contosoDay, endOfLifeDate: null }),
+          customer("2", "Fabrikam", 9, { kind: "firewall", deviceId: "fw", name: "Fabrikam-FW", renewalDate: null, endOfLifeDate: fabrikamDay }),
         ],
       }),
     },
@@ -67,9 +75,9 @@ test("all tenants includes infrastructure and one tenant hides the others", asyn
     assert.match(all.text, /scope="row">Fabrikam</);
     assert.match(all.text, /Critical infrastructure/);
     assert.match(all.text, /Contoso-DC/);
-    assert.match(all.text, /2027-01-01/);
+    assert.match(all.text, new RegExp(contosoDay));
     assert.match(all.text, /Fabrikam-FW/);
-    assert.match(all.text, /2030-06-01/);
+    assert.match(all.text, new RegExp(fabrikamDay));
     assert.match(all.text, /Unknown/);
     assert.doesNotMatch(all.text, /href="\/infrastructure"/);
 
@@ -77,10 +85,10 @@ test("all tenants includes infrastructure and one tenant hides the others", asyn
     assert.match(one.text, new RegExp(`value="${fabrikam.id}" selected>Fabrikam`));
     assert.match(one.text, /scope="row">Fabrikam</);
     assert.match(one.text, /Fabrikam-FW/);
-    assert.match(one.text, /2030-06-01/);
+    assert.match(one.text, new RegExp(fabrikamDay));
     assert.doesNotMatch(one.text, /scope="row">Contoso</);
     assert.doesNotMatch(one.text, /Contoso-DC/);
-    assert.doesNotMatch(one.text, /2027-01-01/);
+    assert.doesNotMatch(one.text, new RegExp(contosoDay));
 
     const remembered = await request(app, "GET", "/", { cookie });
     assert.match(remembered.text, new RegExp(`value="${fabrikam.id}" selected>Fabrikam`));
