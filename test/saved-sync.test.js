@@ -16,7 +16,7 @@ function collectorsFor(handlers) {
 }
 
 function pillsFor(html, customer) {
-  const start = html.indexOf(`>${customer}<`);
+  const start = html.indexOf(`scope="row">${customer}<`);
   assert.ok(start > 0, customer);
   const row = html.slice(start, html.indexOf("</tr>", start));
   return [...row.matchAll(/class="pill [^"]*">([^<]+)/g)].map((match) => match[1]);

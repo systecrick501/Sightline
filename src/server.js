@@ -23,7 +23,6 @@ import {
   dashboardPage,
   forbiddenPage,
   haloPage,
-  infrastructurePage,
   loginPage,
   mappingsPage,
   messagePage,
@@ -208,6 +207,35 @@ export function createApp(options = {}) {
     res.setHeader("set-cookie", sessionCookie(token));
   }
 
+  function tenantIdFromSession(user) {
+    const choice = String(user.dashboard_tenant ?? "");
+    if (!choice) return null;
+    const id = Number(choice);
+    const known = Number.isInteger(id) && db.listTenants().some((tenant) => tenant.id === id);
+    if (!known) {
+      db.setDashboardTenant(user.token, "");
+      user.dashboard_tenant = "";
+      return null;
+    }
+    return id;
+  }
+
+  function rememberTenant(user, url) {
+    if (!url.searchParams.has("tenant")) return tenantIdFromSession(user);
+    const requested = String(url.searchParams.get("tenant") ?? "");
+    let tenantId = null;
+    if (requested && requested !== "all") {
+      const id = Number(requested);
+      if (Number.isInteger(id) && db.listTenants().some((tenant) => tenant.id === id)) tenantId = id;
+    }
+    const saved = tenantId == null ? "" : String(tenantId);
+    if (saved !== String(user.dashboard_tenant ?? "")) {
+      db.setDashboardTenant(user.token, saved);
+      user.dashboard_tenant = saved;
+    }
+    return tenantId;
+  }
+
   async function performSync(trigger, now = new Date()) {
     const credentials = loadSourceCredentials(configDir);
     return runSync({ db, credentials, trigger, fetchImpl, collectors, now, lock });
@@ -343,24 +371,21 @@ export function createApp(options = {}) {
     }
 
     if (req.method === "GET" && pathname === "/") {
+      const tenantId = rememberTenant(user, url);
       sendHtml(res, 200, dashboardPage({
         user,
-        dashboard: buildDashboard(db),
+        dashboard: buildDashboard(db, tenantId),
         timeZone,
         notice,
       }));
       return;
     }
     if (req.method === "GET" && pathname === "/api/dashboard") {
-      sendJson(res, 200, buildDashboard(db));
+      sendJson(res, 200, buildDashboard(db, tenantIdFromSession(user)));
       return;
     }
     if (req.method === "GET" && pathname === "/infrastructure") {
-      sendHtml(res, 200, infrastructurePage({
-        user,
-        assets: db.listAssets(),
-        notice,
-      }));
+      redirect(res, `/${url.search}`);
       return;
     }
     if (pathname === "/account" || pathname === "/account/password") {

@@ -60,7 +60,7 @@ function roleOptions(selected) {
 
 function layout({ title, user, body, notice, error }) {
   const version = versionProvider();
-  const links = ["<a href=\"/\">Dashboard</a>", "<a href=\"/infrastructure\">Infrastructure</a>"];
+  const links = ["<a href=\"/\">Dashboard</a>"];
   const staff = user?.role === "admin" || user?.role === "operator";
   if (staff) links.push("<a href=\"/admin/users\">Users</a>");
   if (user?.role === "admin") links.push("<a href=\"/admin/credentials\">Credentials</a>");
@@ -165,11 +165,43 @@ function serviceCell(cell) {
   return `<td><span class="pill ${escapeHtml(cell.state)}">${escapeHtml(cell.label)}</span>${metric && cell.state !== "unmapped" && cell.state !== "empty" ? `<span class="count">${escapeHtml(metric)}</span>` : ""}${cell.detail ? `<span class="count">${escapeHtml(cell.detail)}</span>` : ""}</td>`;
 }
 
+function infrastructureSection(assets) {
+  const rows = assets.map((asset) => `<tr>
+    <td>${escapeHtml(asset.tenant_name || asset.customer_name || "Unmapped")}</td>
+    <td>${asset.kind === "firewall" ? "Firewall" : "Server"}</td>
+    <td>${escapeHtml(asset.name)}</td>
+    <td>${escapeHtml(SOURCE_LABELS[asset.source] || asset.source)}</td>
+    <td>${asset.renewal_date ? escapeHtml(asset.renewal_date) : `<span class="muted">Unknown</span>`}</td>
+    <td>${asset.end_of_life_date ? escapeHtml(asset.end_of_life_date) : `<span class="muted">Unknown</span>`}</td>
+  </tr>`).join("");
+  const table = assets.length
+    ? `<div class="panel scroll"><table>
+        <thead><tr><th>Customer</th><th>Kind</th><th>Name</th><th>Source</th><th>Renewal</th><th>End of life</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>`
+    : `<div class="panel empty-state"><h2>No servers or firewalls yet</h2><p>Sync NinjaOne and SonicWall to list them. A missing date is shown as Unknown.</p></div>`;
+  return `<section id="infrastructure">
+    <h2>Critical infrastructure</h2>
+    <p class="lede">Servers come from NinjaOne devices whose role is a server. Firewalls come from SonicWall devices and from NinjaOne devices whose role is a firewall. Microsoft 365, Huntress, and Avanan do not return servers, firewalls, renewal dates, or end-of-life dates. NinjaOne's device list has no renewal or end-of-life field, so those stay Unknown unless that device object already includes a warranty or lifecycle date. SonicWall shows a renewal date when a license on the device list includes an expiration. Hardware end of life is not on that list, so it stays Unknown unless the device object already includes an end-of-life field.</p>
+    ${table}
+  </section>`;
+}
+
 export function dashboardPage({ user, dashboard, timeZone, notice }) {
   const errors = dashboard.failingSources.map((source) => `${source.label}: ${source.lastError}`).join(" ");
+  const options = [`<option value="all"${dashboard.tenantId == null ? " selected" : ""}>All tenants</option>`]
+    .concat(dashboard.tenants.map((tenant) => `<option value="${tenant.id}"${dashboard.tenantId === tenant.id ? " selected" : ""}>${escapeHtml(tenant.name)}</option>`))
+    .join("");
+  const selector = `<form class="tenant-select" method="get" action="/">
+      <div>
+        <label for="tenant">Tenant</label>
+        <select id="tenant" name="tenant">${options}</select>
+      </div>
+      <button type="submit">Show</button>
+    </form>`;
   const table = dashboard.empty
     ? `<div class="panel empty-state"><h2>No customers yet</h2><p>An admin can add a tenant and map it to Microsoft 365, NinjaOne, Huntress, Avanan, SonicWall, and HaloPSA.</p></div>`
-    : `<div class="panel scroll"><table>
+    : `<div id="customers" class="panel scroll"><table>
         <thead><tr><th>Customer</th>${dashboard.sources.map((source) => `<th>${escapeHtml(source.label)}</th>`).join("")}<th>Devices</th><th>Licenses</th><th>Last sync</th></tr></thead>
         <tbody>
           ${dashboard.rows.map((row) => `<tr>
@@ -187,17 +219,22 @@ export function dashboardPage({ user, dashboard, timeZone, notice }) {
   const sync = user.role === "admin" || user.role === "operator"
     ? `<form method="post" action="/api/sync"><input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}"><button type="submit">Sync now</button></form>`
     : "";
+  const lede = dashboard.tenantId == null
+    ? "Every customer and device across the company, including servers and firewalls. Choose one tenant to hide the others."
+    : `Services, counts, and infrastructure for ${escapeHtml(dashboard.tenantName)}.`;
   return layout({
     title: "Dashboard",
     user,
     notice,
     error: errors,
-    body: `<h1>Customers</h1>
-      <p class="lede">One row per customer. Service pills show whether that source is mapped, on, off, or in error.</p>
+    body: `<h1>${dashboard.tenantId == null ? "Customers" : escapeHtml(dashboard.tenantName)}</h1>
+      <p class="lede">${lede}</p>
+      ${selector}
       ${sync}
       ${sourceCards(dashboard.sources, timeZone)}
       ${unmapped}
-      ${table}`,
+      ${table}
+      ${infrastructureSection(dashboard.assets)}`,
   });
 }
 
@@ -455,32 +492,6 @@ export function accountPage({ user, error, notice }) {
         <input id="password" name="password" type="password" minlength="12" required autocomplete="new-password">
         <div class="actions"><button type="submit">Change password</button></div>
       </form>`,
-  });
-}
-
-export function infrastructurePage({ user, assets, error, notice }) {
-  const rows = assets.map((asset) => `<tr>
-    <td>${escapeHtml(asset.tenant_name || asset.customer_name || "Unmapped")}</td>
-    <td>${asset.kind === "firewall" ? "Firewall" : "Server"}</td>
-    <td>${escapeHtml(asset.name)}</td>
-    <td>${escapeHtml(SOURCE_LABELS[asset.source] || asset.source)}</td>
-    <td>${asset.renewal_date ? escapeHtml(asset.renewal_date) : `<span class="muted">Unknown</span>`}</td>
-    <td>${asset.end_of_life_date ? escapeHtml(asset.end_of_life_date) : `<span class="muted">Unknown</span>`}</td>
-  </tr>`).join("");
-  const table = assets.length
-    ? `<div class="panel scroll"><table>
-        <thead><tr><th>Customer</th><th>Kind</th><th>Name</th><th>Source</th><th>Renewal</th><th>End of life</th></tr></thead>
-        <tbody>${rows}</tbody>
-      </table></div>`
-    : `<div class="panel empty-state"><h2>No servers or firewalls yet</h2><p>Sync NinjaOne and SonicWall to list them. A missing date is shown as Unknown.</p></div>`;
-  return layout({
-    title: "Infrastructure",
-    user,
-    error,
-    notice,
-    body: `<h1>Critical infrastructure</h1>
-      <p class="lede">Servers come from NinjaOne devices whose role is a server. Firewalls come from SonicWall devices and from NinjaOne devices whose role is a firewall. Microsoft 365, Huntress, and Avanan do not return servers, firewalls, renewal dates, or end-of-life dates. NinjaOne's device list has no renewal or end-of-life field, so those stay Unknown unless that device object already includes a warranty or lifecycle date. SonicWall shows a renewal date when a license on the device list includes an expiration. Hardware end of life is not on that list, so it stays Unknown unless the device object already includes an end-of-life field.</p>
-      ${table}`,
   });
 }
 

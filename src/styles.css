@@ -168,6 +168,15 @@ pre.payload {
 }
 .role { font-size: 0.75rem; border: 1px solid #8eacc4; border-radius: 999px; padding: 2px 8px; }
 form.inline { display: inline; }
+form.tenant-select {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: end;
+  margin: 0 0 18px;
+}
+form.tenant-select label { margin: 0 0 4px; }
+form.tenant-select select { max-width: 320px; }
 .check { display: flex; gap: 8px; align-items: center; }
 .check input { width: auto; }
 input.compact, select.compact { max-width: 220px; display: inline-block; width: auto; margin-right: 8px; }

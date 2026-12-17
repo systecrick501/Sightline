@@ -28,7 +28,8 @@ export class SightlineDb {
         token TEXT PRIMARY KEY,
         user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         csrf_token TEXT NOT NULL,
-        expires_at TEXT NOT NULL
+        expires_at TEXT NOT NULL,
+        dashboard_tenant TEXT NOT NULL DEFAULT ''
       );
 
       CREATE TABLE IF NOT EXISTS tenants (
@@ -107,6 +108,13 @@ export class SightlineDb {
     );
     for (const source of COLLECT_SOURCES) status.run(source);
     this.#allowOperatorRole();
+    this.#rememberDashboardTenant();
+  }
+
+  #rememberDashboardTenant() {
+    const columns = this.db.prepare("PRAGMA table_info(sessions)").all();
+    if (columns.some((column) => column.name === "dashboard_tenant")) return;
+    this.db.exec("ALTER TABLE sessions ADD COLUMN dashboard_tenant TEXT NOT NULL DEFAULT ''");
   }
 
   #allowOperatorRole() {
@@ -219,11 +227,16 @@ export class SightlineDb {
     return this.db
       .prepare(
         `SELECT sessions.token, sessions.csrf_token, sessions.expires_at,
+                sessions.dashboard_tenant,
                 users.id AS user_id, users.username, users.role
          FROM sessions JOIN users ON users.id = sessions.user_id
          WHERE sessions.token = ?`,
       )
       .get(token);
+  }
+
+  setDashboardTenant(token, tenantId) {
+    this.db.prepare("UPDATE sessions SET dashboard_tenant = ? WHERE token = ?").run(String(tenantId ?? ""), token);
   }
 
   deleteSession(token) {
@@ -344,7 +357,7 @@ export class SightlineDb {
       .prepare(
         `SELECT assets.source, assets.device_id, assets.kind, assets.name,
                 assets.renewal_date, assets.end_of_life_date, assets.customer_name,
-                tenants.display_name AS tenant_name
+                assets.tenant_id, tenants.display_name AS tenant_name
          FROM assets
          LEFT JOIN tenants ON tenants.id = assets.tenant_id
          ORDER BY assets.kind, assets.name COLLATE NOCASE`,

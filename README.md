@@ -110,7 +110,7 @@ Optional environment variables:
 
 - **Admin** manages users, API credentials, tenant mappings, the daily sync schedule, and the Halo importer. An admin can change another user's role, including Operator, and can set another user's password. Stored passwords are never shown.
 - **Operator** can change tenant mappings and run Sync now. An operator can open the user list and see every account, and cannot create, delete, or change a role or password from that page. An operator cannot change credentials, Halo settings, or the sync schedule. Their own password is changed on the account page.
-- **View only** can open the dashboard, critical infrastructure, and their own account page. Settings, sync, and Halo actions return "View-only users cannot change settings."
+- **View only** can open the dashboard and their own account page. The dashboard includes critical infrastructure. Settings, sync, and Halo actions return "View-only users cannot change settings."
 
 ## Credential field names
 

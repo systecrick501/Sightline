@@ -20,14 +20,16 @@ export function cellState({ mapping, snapshot, failing }) {
   return on ? { state: "on", label: "On" } : { state: "off", label: "Off" };
 }
 
-export function buildDashboard(db) {
+export function buildDashboard(db, tenantId = null) {
   const tenants = db.listTenants();
+  const selected = tenantId == null ? null : tenants.find((tenant) => tenant.id === Number(tenantId)) || null;
+  const visible = selected ? [selected] : tenants;
   const mappings = db.listMappings();
   const snapshots = db.listSnapshots();
   const statusRows = db.listSyncStatus();
   const unmapped = db.listUnmapped();
   const statusBySource = Object.fromEntries(statusRows.map((row) => [row.source, row]));
-  const rows = tenants.map((tenant) => {
+  const rows = visible.map((tenant) => {
     const services = {};
     let deviceCount = 0;
     let licenseCount = 0;
@@ -83,11 +85,16 @@ export function buildDashboard(db) {
       lastTrigger: status.last_trigger || "",
     };
   });
+  const assets = db.listAssets().filter((asset) => !selected || asset.tenant_id === selected.id);
   return {
     rows,
     sources,
-    unmapped,
+    unmapped: selected ? [] : unmapped,
     empty: rows.length === 0,
     failingSources: sources.filter((source) => source.failing),
+    assets,
+    tenantId: selected ? selected.id : null,
+    tenantName: selected ? selected.display_name : "All tenants",
+    tenants: tenants.map((tenant) => ({ id: tenant.id, name: tenant.display_name })),
   };
 }
