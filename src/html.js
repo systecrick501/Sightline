@@ -67,6 +67,7 @@ function layout({ title, user, body, notice, error }) {
   if (staff) links.push("<a href=\"/admin/mappings\">Tenants</a>");
   if (user?.role === "admin") links.push("<a href=\"/admin/halo\">Halo importer</a>");
   if (staff) links.push("<a href=\"/admin/sync\">Sync</a>");
+  if (user?.role === "admin") links.push("<a href=\"/admin/api-keys\">Agent keys</a>");
   const nav = user
     ? `<nav>
         ${links.join("")}
@@ -165,24 +166,31 @@ function serviceCell(cell) {
   return `<td><span class="pill ${escapeHtml(cell.state)}">${escapeHtml(cell.label)}</span>${metric && cell.state !== "unmapped" && cell.state !== "empty" ? `<span class="count">${escapeHtml(metric)}</span>` : ""}${cell.detail ? `<span class="count">${escapeHtml(cell.detail)}</span>` : ""}</td>`;
 }
 
-function infrastructureSection(assets) {
-  const rows = assets.map((asset) => `<tr>
-    <td>${escapeHtml(asset.tenant_name || asset.customer_name || "Unmapped")}</td>
-    <td>${asset.kind === "firewall" ? "Firewall" : "Server"}</td>
-    <td>${escapeHtml(asset.name)}</td>
-    <td>${escapeHtml(SOURCE_LABELS[asset.source] || asset.source)}</td>
-    <td>${asset.renewal_date ? escapeHtml(asset.renewal_date) : `<span class="muted">Unknown</span>`}</td>
-    <td>${asset.end_of_life_date ? escapeHtml(asset.end_of_life_date) : `<span class="muted">Unknown</span>`}</td>
+function shownOrUnknown(value) {
+  return value ? escapeHtml(value) : `<span class="muted">Unknown</span>`;
+}
+
+function infrastructureSection(dashboard) {
+  const rows = dashboard.assets.map((asset) => `<tr>
+    <td>${escapeHtml(asset.tenantName)}</td>
+    <td>${escapeHtml(asset.deviceName)}</td>
+    <td>${shownOrUnknown(asset.osFirmware)}</td>
+    <td>${shownOrUnknown(asset.expiration)}</td>
   </tr>`).join("");
-  const table = assets.length
+  const limited = dashboard.tenantId == null;
+  const table = dashboard.assets.length
     ? `<div class="panel scroll"><table>
-        <thead><tr><th>Customer</th><th>Kind</th><th>Name</th><th>Source</th><th>Renewal</th><th>End of life</th></tr></thead>
+        <thead><tr><th>Tenant</th><th>Device</th><th>OS or firmware</th><th>Expiration</th></tr></thead>
         <tbody>${rows}</tbody>
       </table></div>`
-    : `<div class="panel empty-state"><h2>No servers or firewalls yet</h2><p>Sync NinjaOne and SonicWall to list them. A missing date is shown as Unknown.</p></div>`;
+    : limited
+      ? `<div class="panel empty-state"><h2>Nothing due within 6 months</h2><p>All tenants lists servers and firewalls that are already expired or expire within 6 months. A missing expiration stays off this list.</p></div>`
+      : `<div class="panel empty-state"><h2>No servers or firewalls yet</h2><p>Sync NinjaOne and SonicWall to list them. A missing field is shown as Unknown.</p></div>`;
   return `<section id="infrastructure">
     <h2>Critical infrastructure</h2>
-    <p class="lede">Servers come from NinjaOne devices whose role is a server. Firewalls come from SonicWall devices and from NinjaOne devices whose role is a firewall. Microsoft 365, Huntress, and Avanan do not return servers, firewalls, renewal dates, or end-of-life dates. NinjaOne's device list has no renewal or end-of-life field, so those stay Unknown unless that device object already includes a warranty or lifecycle date. SonicWall shows a renewal date when a license on the device list includes an expiration. Hardware end of life is not on that list, so it stays Unknown unless the device object already includes an end-of-life field.</p>
+    <p class="lede">${limited
+      ? "All tenants shows servers and firewalls that are expired or expire within 6 months. Choose one tenant to see its full list."
+      : "This tenant's servers and firewalls, including dates that are further out."} Microsoft 365, Huntress, and Avanan do not return servers, firewalls, operating system, firmware, or expiration dates. NinjaOne and SonicWall show OS or firmware and an expiration date only when that device list already includes the field. Otherwise the cell is Unknown.</p>
     ${table}
   </section>`;
 }
@@ -212,6 +220,13 @@ export function dashboardPage({ user, dashboard, timeZone, notice }) {
             <td><time datetime="${escapeHtml(row.lastSyncAt)}">${escapeHtml(formatTime(row.lastSyncAt, timeZone))}</time></td>
           </tr>`).join("")}
         </tbody>
+        ${dashboard.tenantId == null ? `<tfoot><tr class="totals">
+            <th scope="row">All Tenants</th>
+            ${dashboard.sources.map(() => "<td></td>").join("")}
+            <td>${dashboard.totals.deviceCount}</td>
+            <td>${dashboard.totals.licenseCount}</td>
+            <td></td>
+          </tr></tfoot>` : ""}
       </table></div>`;
   const unmapped = dashboard.unmapped.length
     ? `<p class="muted">${dashboard.unmapped.length} source record${dashboard.unmapped.length === 1 ? " is" : "s are"} not mapped to a customer.</p>`
@@ -234,7 +249,7 @@ export function dashboardPage({ user, dashboard, timeZone, notice }) {
       ${sourceCards(dashboard.sources, timeZone)}
       ${unmapped}
       ${table}
-      ${infrastructureSection(dashboard.assets)}`,
+      ${infrastructureSection(dashboard)}`,
   });
 }
 
@@ -492,6 +507,45 @@ export function accountPage({ user, error, notice }) {
         <input id="password" name="password" type="password" minlength="12" required autocomplete="new-password">
         <div class="actions"><button type="submit">Change password</button></div>
       </form>`,
+  });
+}
+
+export function apiKeysPage({ user, keys, revealed, error, notice }) {
+  const rows = keys.length
+    ? keys.map((key) => `<tr>
+        <td>${escapeHtml(key.name)}</td>
+        <td>${key.role === "admin" ? "Admin" : "Read-only"}</td>
+        <td><code>${escapeHtml(key.prefix)}…</code></td>
+        <td>${escapeHtml(key.created_at)}</td>
+        <td><form method="post" action="/admin/api-keys/${key.id}/revoke">
+          <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
+          <button class="secondary" type="submit">Revoke</button>
+        </form></td>
+      </tr>`).join("")
+    : `<tr><td colspan="5">No agent keys yet.</td></tr>`;
+  const secret = revealed
+    ? `<div class="panel"><h2>Copy this key now</h2><p>It will not be shown again. Sightline stores only a hash.</p><p><code>${escapeHtml(revealed)}</code></p><p class="muted">Send it as <code>Authorization: Bearer</code> followed by the key.</p></div>`
+    : "";
+  return layout({
+    title: "Agent keys",
+    user,
+    error,
+    notice,
+    body: `<h1>Agent keys</h1>
+      <p class="lede">An admin creates a key for an AI agent. Read-only keys can read the dashboard, tenants, and infrastructure. Admin keys can make the same Sightline changes an admin can, including the Halo importer. The secret is shown once.</p>
+      ${secret}
+      <form method="post" action="/admin/api-keys" class="panel">
+        <input type="hidden" name="_csrf" value="${escapeHtml(user.csrf_token)}">
+        <div class="grid">
+          <div><label for="name">Name</label><input id="name" name="name" required maxlength="80"></div>
+          <div><label for="role">Role</label><select id="role" name="role"><option value="read-only">Read-only</option><option value="admin">Admin</option></select></div>
+        </div>
+        <div class="actions"><button type="submit">Create key</button></div>
+      </form>
+      <div class="panel scroll"><table>
+        <thead><tr><th>Name</th><th>Role</th><th>Prefix</th><th>Created</th><th></th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>`,
   });
 }
 

@@ -118,6 +118,7 @@ export function ninjaAsset(device) {
     kind,
     deviceId,
     name,
+    osFirmware: platformFrom(device),
     renewalDate: dates.renewal,
     endOfLifeDate: dates.eol,
   };
@@ -133,9 +134,57 @@ export function sonicWallAsset(device) {
     kind: "firewall",
     deviceId,
     name: name || deviceId,
+    osFirmware: platformFrom(device),
     renewalDate: dates.renewal,
     endOfLifeDate: dates.eol,
   };
+}
+
+const PLATFORM_KEYS = [
+  "osName",
+  "operatingSystem",
+  "operatingSystemName",
+  "firmwareVersion",
+  "firmware",
+  "sonicOsVersion",
+  "swVersion",
+  "softwareVersion",
+  "os",
+];
+
+function platformText(value) {
+  if (typeof value === "string" || typeof value === "number") {
+    const text = String(value).trim();
+    return text && text !== "0" ? text : "";
+  }
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    return firstText(value, ["name", "osName", "version", "firmwareVersion"]);
+  }
+  return "";
+}
+
+export function platformFrom(record) {
+  if (!record || typeof record !== "object") return null;
+  for (const key of PLATFORM_KEYS) {
+    if (!Object.hasOwn(record, key)) continue;
+    const text = platformText(record[key]);
+    if (text) return text;
+  }
+  return null;
+}
+
+export function expirationOf(renewal, endOfLife) {
+  const dates = [renewal, endOfLife].filter(Boolean).map((value) => String(value).slice(0, 10)).sort();
+  return dates[0] || null;
+}
+
+export function expiresWithinSixMonths(expiration, now = new Date()) {
+  if (!expiration) return false;
+  const today = new Date(now);
+  if (Number.isNaN(today.getTime())) return false;
+  const limit = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
+  limit.setUTCMonth(limit.getUTCMonth() + 6);
+  return String(expiration).slice(0, 10) <= limit.toISOString().slice(0, 10);
 }
 
 export function sonicWallProducts(tenant) {
